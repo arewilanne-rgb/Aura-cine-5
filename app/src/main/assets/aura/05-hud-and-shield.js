@@ -371,7 +371,7 @@
     stereo.channelCount = 2; stereo.channelCountMode = "explicit";
     stereo.channelInterpretation = "speakers";
     var protector = protectEnvelope ? binding.makeProcessor("aura-envelope-headroom", { numberOfInputs:3, numberOfOutputs:1, outputChannelCount:[2], channelCount:1, channelCountMode:"explicit", channelInterpretation:"speakers" }) : null;
-    var immersionNode = protectEnvelope ? binding.makeProcessor("traversee-immersion", { processorOptions:{heritage:true}, numberOfInputs:2, numberOfOutputs:1, outputChannelCount:[2], channelCount:2, channelCountMode:"max", channelInterpretation:"discrete" }) : null;
+    var immersionNode = protectEnvelope ? binding.makeProcessor("traversee-immersion", { processorOptions:{heritage:false}, numberOfInputs:2, numberOfOutputs:1, outputChannelCount:[2], channelCount:2, channelCountMode:"max", channelInterpretation:"discrete" }) : null;
     if (immersionNode) immersionNode.port.onmessage = function (event) {
       binding.immersionStats = event.data;
       binding.immersionStatsTime = ac.currentTime;
@@ -522,7 +522,7 @@
           : 1.0;
         var postMarginDb = (immersionNode && on && !strictRefOn)
           ? (isNextOrCustomLight
-              ? Math.max(0, Math.min(8.5, Math.max(0, cachedTonePeakDb) * 0.65 * lowVolMarginScale + Math.max(0, appliedBassDb) * 0.55 + (imm > 0 ? 0.30 : 0)))
+              ? Math.max(0, Math.min(8.5, Math.max(0, cachedTonePeakDb) * 0.60 * lowVolMarginScale + Math.max(0, appliedBassDb - 0.25) * 0.55))
               : Math.max(0, Math.min(9.5, Math.max(0, cachedTonePeakDb) * 0.78 + Math.max(0, appliedBassDb) * 0.78 + (imm > 0 ? 0.55 : 0))))
           : 0;
         var tgtTrimGain = Math.min(0.9958, Math.pow(10, -postMarginDb / 20));
@@ -576,7 +576,7 @@
         if (immersionNode) {
           if (immersionNode._calSig !== calSig) {
             immersionNode._calSig = calSig;
-            try { immersionNode.port.postMessage({ cal: calState, dist: distVal, spkHalf: spkHalfVal, poseX: poseXVal, xtcCalUs: xtcCalUsVal, hrtfProfile: hrtfProf, impactAttackMs: impAtkMs, impactBodyMs: impBodyMs, strictRef: strictRefOn, dolbyAssist: dAssist, hudOpen: hOpen, abMatch: abState.match, abLock: abState.lock, abExtDb: extOffsetDb, s8uCal: s8uCalOn, landscape: isLandNow, roomEqOn: roomEqOnVal, roomEq: [rEq0, rEq1, rEq2, rEq3, rEq4], respiration: respModeVal, nightMode: nightModeOn, cpuQualityTier: cpuTierNow, neuralBassDepth: nBassDepthVal, neuralVoiceRemix: nVoiceRemixVal, streamAdapt: true }); } catch (e) {}
+            try { immersionNode.port.postMessage({ cal: calState, dist: distVal, spkHalf: spkHalfVal, poseX: poseXVal, xtcCalUs: xtcCalUsVal, hrtfProfile: hrtfProf, impactAttackMs: impAtkMs, impactBodyMs: impBodyMs, strictRef: strictRefOn, dolbyAssist: dAssist, hudOpen: hOpen, abMatch: abState.match, abLock: abState.lock, abExtDb: extOffsetDb, s8uCal: s8uCalOn, voiceNaturalSpk: true, landscape: isLandNow, roomEqOn: roomEqOnVal, roomEq: [rEq0, rEq1, rEq2, rEq3, rEq4], respiration: respModeVal, nightMode: nightModeOn, cpuQualityTier: cpuTierNow, neuralBassDepth: nBassDepthVal, neuralVoiceRemix: nVoiceRemixVal, streamAdapt: true }); } catch (e) {}
           }
           // Mode haut-parleurs actif en portrait ET paysage ; géométrie Dolby 2.0 dédiée au paysage.
           var spk = !s.external ? 1 : 0, immVal = on ? imm : 0, voiceVal = on ? Math.max(0, Math.min(1, s.voice || 0)) : 0, d20 = on && spk && s.landscape && s.space === "dolby" && !monitor.surround ? 1 : 0, volN = Math.max(0, Math.min(1, ((+s.vol || 0) + 36) / 36));
@@ -584,7 +584,11 @@
           var roomScale = 0.2 + 1.6 * Math.max(0, Math.min(1, s.room === undefined ? 0.5 : +s.room));
           var lk = lookName === "concert" ? { id: 5, imm: 1.18, bloom: 0.78, refl: 0.19, voice: 0.90, sub: 1.02 } : lookName === "voice" ? { id: 4, imm: 0.58, bloom: 0.20, refl: 0.02, voice: 1.38, sub: 0.52 } : lookName === "emotion" ? { id: 3, imm: 1.40, bloom: 0.96, refl: 0.26, voice: 1.32, sub: 1.24 } : lookName === "action" ? { id: 2, imm: 1.16, bloom: 0.72, refl: 0.07, voice: 1.18, sub: 1.20 } : lookName === "fantasy" ? { id: 1, imm: 1.24, bloom: 0.84, refl: 0.24, voice: 1.18, sub: 1.12 } : { id: 0, imm: 1.08, bloom: 0.70, refl: 0.14, voice: 1.12, sub: 1.08 };
           var lp = immersionNode._lp || (immersionNode._lp = [-1,-1,-1,-1,-1,-1,-1,-1,-1]);
-          var v0 = Math.max(0, Math.min(1.5, immVal * lk.imm)), v1 = Math.max(0, Math.min(1.44, voiceVal * lk.voice)), v2 = Math.max(0, Math.min(1, on ? lk.bloom * punchScale * Math.min(1, immVal * 1.4) : 0)), v3 = Math.max(0, Math.min(1, on ? lk.refl * roomScale * immVal : 0)), v4 = Math.max(0, Math.min(0.5, on ? (spk ? 0.28 : 0.22) * lk.sub * Math.max(0, Math.min(1, s.bass || 0)) : 0)), v8 = on ? lk.id : 0;
+          var bassRaw = Math.max(0, Math.min(1, s.bass || 0));
+          var immEff = isNextOrCustomLight && immVal > 0 ? Math.pow(immVal, 0.72) : immVal;
+          var voiceEff = isNextOrCustomLight && voiceVal > 0 ? Math.pow(voiceVal, 0.92) : voiceVal;
+          var bassEff = isNextOrCustomLight && bassRaw > 0 ? Math.pow(bassRaw, 0.72) : bassRaw;
+          var v0 = Math.max(0, Math.min(1.5, immEff * (isNextOrCustomLight ? lk.imm * 1.10 : lk.imm))), v1 = Math.max(0, Math.min(1.44, voiceEff * lk.voice)), v2 = Math.max(0, Math.min(1, on ? lk.bloom * punchScale * Math.min(1, immEff * (isNextOrCustomLight ? 1.45 : 1.4)) : 0)), v3 = Math.max(0, Math.min(1, on ? lk.refl * roomScale * (isNextOrCustomLight ? immEff * 1.42 : immVal) : 0)), v4 = Math.max(0, Math.min(0.5, on ? (spk ? (isNextOrCustomLight ? 0.29 : 0.28) : 0.22) * lk.sub * bassEff : 0)), v8 = on ? lk.id : 0;
           var pImm = immersionNode.parameters.get("immersion"), pVoice = immersionNode.parameters.get("voice"), pBloom = immersionNode.parameters.get("bloom"), pRefl = immersionNode.parameters.get("reflections"), pSub = immersionNode.parameters.get("subBody"), pSpk = immersionNode.parameters.get("speakerMode"), pD20 = immersionNode.parameters.get("dolby20"), pVol = immersionNode.parameters.get("volNorm"), pLk = immersionNode.parameters.get("lookMode");
           if (pImm && Math.abs(v0 - lp[0]) > 1e-4) { lp[0] = v0; glide(ac, pImm, v0, 0.05); } if (pVoice && Math.abs(v1 - lp[1]) > 1e-4) { lp[1] = v1; glide(ac, pVoice, v1, 0.05); } if (pBloom && Math.abs(v2 - lp[2]) > 1e-4) { lp[2] = v2; glide(ac, pBloom, v2, 0.05); } if (pRefl && Math.abs(v3 - lp[3]) > 1e-4) { lp[3] = v3; glide(ac, pRefl, v3, 0.05); } if (pSub && Math.abs(v4 - lp[4]) > 1e-4) { lp[4] = v4; glide(ac, pSub, v4, 0.05); } if (pSpk && spk !== lp[5]) { lp[5] = spk; pSpk.setValueAtTime(spk, ac.currentTime); } if (pD20 && d20 !== lp[6]) { lp[6] = d20; pD20.setValueAtTime(d20, ac.currentTime); } if (pVol && Math.abs(volN - lp[7]) > 1e-4) { lp[7] = volN; glide(ac, pVol, volN, 0.10); } if (pLk && v8 !== lp[8]) { lp[8] = v8; pLk.setValueAtTime(v8, ac.currentTime); }
         }

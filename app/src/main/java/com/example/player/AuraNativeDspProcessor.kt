@@ -71,7 +71,7 @@ class AuraNativeDspProcessor(
         val calAmbClarity: Float = 1.00f,
         val calSubImpact: Float = 1.00f,
         val abRefMode: AuraCalMode = AuraCalMode.V66,
-        val abMatchEnabled: Boolean = true,
+        val abMatchEnabled: Boolean = false,
         val abMatchLocked: Boolean = false,
         val tabS8UltraCalEnabled: Boolean = true,
         val isExternalOutput: Boolean = false,

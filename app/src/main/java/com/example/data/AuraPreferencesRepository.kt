@@ -58,7 +58,7 @@ class AuraPreferencesRepository(private val context: Context) {
         val NEURAL_BASS_DEPTH = floatPreferencesKey("neural_bass_depth")
         val NEURAL_VOICE_REMIX = floatPreferencesKey("neural_voice_remix")
         val AB_REF_MODE = stringPreferencesKey("ab_ref_mode")
-        val AB_MATCH_ENABLED = booleanPreferencesKey("ab_match_enabled")
+        val AB_MATCH_ENABLED = booleanPreferencesKey("ab_match_enabled_v2")
         val AB_MATCH_LOCKED = booleanPreferencesKey("ab_match_locked")
         val TAB_S8U_CAL = booleanPreferencesKey("tab_s8u_cal")
         val ROOM_EQ_BANDS_CSV = stringPreferencesKey("room_eq_bands_csv")
@@ -118,7 +118,7 @@ class AuraPreferencesRepository(private val context: Context) {
             } else {
                 AuraCalMode.V66
             },
-            abMatchEnabled = prefs[Keys.AB_MATCH_ENABLED] ?: true,
+            abMatchEnabled = prefs[Keys.AB_MATCH_ENABLED] ?: false,
             abMatchLocked = prefs[Keys.AB_MATCH_LOCKED] ?: false,
             tabS8UltraCalEnabled = prefs[Keys.TAB_S8U_CAL] ?: true,
             roomEqBandsDb = decodeRoomEqBands(prefs[Keys.ROOM_EQ_BANDS_CSV]),

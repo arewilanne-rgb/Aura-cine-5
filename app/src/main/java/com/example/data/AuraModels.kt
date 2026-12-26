@@ -149,7 +149,7 @@ data class AuraSettings(
     val neuralBassDepth: Float = 1.00f,
     val neuralVoiceRemix: Float = 1.00f,
     val abRefMode: AuraCalMode = AuraCalMode.V66,
-    val abMatchEnabled: Boolean = true,
+    val abMatchEnabled: Boolean = false,
     val abMatchLocked: Boolean = false,
     val strictAbReference: Boolean = false,
     val tabS8UltraCalEnabled: Boolean = true,

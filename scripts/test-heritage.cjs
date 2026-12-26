@@ -1,6 +1,6 @@
 const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path');
 const asset=name=>fs.readFileSync(path.join(__dirname,'../app/src/main/assets/aura',name),'utf8');
-assert.match(asset('05-hud-and-shield.js'),/makeProcessor\("traversee-immersion", \{ processorOptions:\{heritage:true\}/);
+assert.match(asset('05-hud-and-shield.js'),/makeProcessor\("traversee-immersion", \{ processorOptions:\{heritage:false\}/);
 const code=asset('03-worklet-immersion.js').split('registerProcessor("traversee-immersion"')[0];
 class Stub{constructor(){this.port={postMessage(){}}}}
 for(const rate of [44100,48000,96000]){

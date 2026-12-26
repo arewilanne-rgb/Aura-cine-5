@@ -297,7 +297,7 @@ class DspFrame {
     var isExternalEffective: Boolean = false
     var isLandscape: Boolean = true
     var nightModeActive: Boolean = false
-    var abMatchEnabled: Boolean = true
+    var abMatchEnabled: Boolean = false
     var abMatchLocked: Boolean = false
     var hrtfActive: Boolean = false
     var hrtfIdx: Int = 0

@@ -572,14 +572,15 @@
       var savedAb = JSON.parse(window.localStorage.getItem("auracine.abState") || "null");
       if (savedAb) {
         return {
+          v: 2,
           ref: savedAb.ref === "current" ? "current" : "v66",
-          match: savedAb.match !== false,
-          lock: !!savedAb.lock,
+          match: savedAb.v === 2 ? !!savedAb.match : false,
+          lock: savedAb.v === 2 ? !!savedAb.lock : false,
           lastA: savedAb.lastA === "custom" ? "custom" : "next"
         };
       }
     } catch (e) {}
-    return { ref: "v66", match: true, lock: false, lastA: "next" };
+    return { v: 2, ref: "v66", match: false, lock: false, lastA: "next" };
   })();
   var lastAbReportKey = "";
   function reportAbTelemetry(st) {
@@ -618,7 +619,7 @@
     var lock = next.lock !== undefined ? !!next.lock : abState.lock;
     var lastA = next.lastA === "custom" ? "custom" : (next.lastA === "next" ? "next" : abState.lastA);
     var changed = abState.ref !== ref || abState.match !== match || abState.lock !== lock || abState.lastA !== lastA;
-    abState = { ref: ref, match: match, lock: lock, lastA: lastA };
+    abState = { v: 2, ref: ref, match: match, lock: lock, lastA: lastA };
     try { window.localStorage.setItem("auracine.abState", JSON.stringify(abState)); } catch (e) {}
     if (!fromBridge && changed) {
       if (settings) settings.ab = Object.assign({}, abState);
