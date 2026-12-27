@@ -1557,7 +1557,7 @@ const hpActive=isNext?(1-spk)*actD*sigFloorGate:0;
 const hrtfConchaGain=hpActive*(this.hrtfProfile===1?.22:this.hrtfProfile===2?.28:.16);
 const hrtfPinnaNotch=hpActive*immC*(this.hrtfProfile===1?.30:this.hrtfProfile===2?.36:.22);
 const useDlgPrio=isNext&&this.dialoguePriority;
-const gcMax=isNext?((this.softVocLiftDb>.3&&totDb<-17?Math.min(2.85,P.gcMaxBase+.30):P.gcMaxBase)+.35*h[45]*(1-this.ss(-18,-8,totDb))*sigFloorGate):((vBassBoost>0||sfVocPresAdd>1e-4)?2.45:P.gcMaxBase);
+const gcMax=isNext?((this.softVocLiftDb>.3&&totDb<-17?Math.min(2.85,P.gcMaxBase+.30):P.gcMaxBase)+(this.heritage?0:.85*vBassBoost)+.35*h[45]*(1-this.ss(-18,-8,totDb))*sigFloorGate):((vBassBoost>0||sfVocPresAdd>1e-4)?2.45:P.gcMaxBase);
 const gpMin=P.gpMin,gaMin=P.gaMin,gSidePLk=isNext?(.22+.44*bgMaskNeed):T.spatial.gSidePDlgLock,gSideALk=isNext?(.24+.46*bgMaskNeed):T.spatial.gSideADlgLock,tailLateCut=T.spatial.tailLateCut;
 const nsBB=this.nsBinBand,nsBV=this.nsBandV,nsBX=this.nsBandX,nsBM=this.nsBandM,nsBA=this.nsBandA;
 const nsBLo=this.nsBandLo,nsBHi=this.nsBandHi,nsWLo=this.nsBandWLo,nsWHi=this.nsBandWHi,wBassLp=this.wBassLp;
