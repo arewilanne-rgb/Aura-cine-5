@@ -63,6 +63,7 @@ class AuraPreferencesRepository(private val context: Context) {
         val TAB_S8U_CAL = booleanPreferencesKey("tab_s8u_cal")
         val ROOM_EQ_BANDS_CSV = stringPreferencesKey("room_eq_bands_csv")
         val ROOM_EQ_ENABLED = booleanPreferencesKey("room_eq_enabled")
+        val SYSTEM_DSP_COMPAT = booleanPreferencesKey("system_dsp_compat")
         val LIVE_HEAD_TRACKING = booleanPreferencesKey("live_head_tracking_enabled")
         val SCENE_RESPIRATION = stringPreferencesKey("scene_respiration")
         val ENHANCE = intPreferencesKey("enhance")
@@ -123,6 +124,7 @@ class AuraPreferencesRepository(private val context: Context) {
             tabS8UltraCalEnabled = prefs[Keys.TAB_S8U_CAL] ?: true,
             roomEqBandsDb = decodeRoomEqBands(prefs[Keys.ROOM_EQ_BANDS_CSV]),
             roomEqEnabled = prefs[Keys.ROOM_EQ_ENABLED] ?: false,
+            systemDspCompat = prefs[Keys.SYSTEM_DSP_COMPAT] ?: false,
             liveHeadTrackingEnabled = prefs[Keys.LIVE_HEAD_TRACKING] ?: false,
             sceneRespiration = AuraSceneRespiration.fromWire(prefs[Keys.SCENE_RESPIRATION]),
             enhance = (prefs[Keys.ENHANCE] ?: 0).coerceIn(0, 2),
@@ -190,6 +192,7 @@ class AuraPreferencesRepository(private val context: Context) {
             prefs[Keys.TAB_S8U_CAL] = settings.tabS8UltraCalEnabled
             prefs[Keys.ROOM_EQ_BANDS_CSV] = encodeRoomEqBands(settings.roomEqBandsDb)
             prefs[Keys.ROOM_EQ_ENABLED] = settings.roomEqEnabled
+            prefs[Keys.SYSTEM_DSP_COMPAT] = settings.systemDspCompat
             prefs[Keys.LIVE_HEAD_TRACKING] = settings.liveHeadTrackingEnabled
             prefs[Keys.SCENE_RESPIRATION] = settings.sceneRespiration.wireValue
             prefs[Keys.ENHANCE] = settings.enhance
@@ -310,6 +313,10 @@ class AuraPreferencesRepository(private val context: Context) {
     private fun decodeRoomEqBands(raw: String?): List<Float> {
         if (raw.isNullOrBlank()) return AuraSettings.DEFAULT_ROOM_EQ_BANDS
         val parsed = raw.split(",").mapNotNull { it.trim().toFloatOrNull() }
-        return AuraSettings.sanitizeRoomEqBands(parsed)
+        return if (parsed.size == 9 || parsed.size == 5) {
+            AuraSettings.sanitizeRoomEqBands(parsed)
+        } else {
+            AuraSettings.DEFAULT_ROOM_EQ_BANDS
+        }
     }
 }

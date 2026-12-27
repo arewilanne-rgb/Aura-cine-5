@@ -64,7 +64,7 @@ class AcousticRoomCalibrator {
         val lrAsymmetryUs: Float = 0f,
         val confidencePct: Int = 0,
         val roomDescription: String = "",
-        val roomEqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+        val roomEqBandsDb: List<Float> = List(ROOM_EQ_CENTERS_HZ_9.size) { 0f },
         val roomEqBandsLeftDb: List<Float> = roomEqBandsDb,
         val roomEqBandsRightDb: List<Float> = roomEqBandsDb,
         val lrGainTrimDb: Float = 0f,
@@ -74,11 +74,14 @@ class AcousticRoomCalibrator {
 
     companion object {
         const val SAMPLE_RATE = 48_000
-        const val CHIRP_SAMPLES = 14_400 // 0.30 s log sine chirp (110 Hz -> 9600 Hz)
+        const val CHIRP_SAMPLES = 52_800 // 1.10 s log sine chirp (110 Hz -> 12 000 Hz)
         const val NOISE_WINDOW_SAMPLES = 28_800 // 0.60 s ambient silence check
-        const val SLOT_SAMPLES = 33_600 // 0.70 s per chirp + 0.40 s room decay tail
+        const val SLOT_SAMPLES = 72_000 // 1.50 s per chirp + 0.40 s room decay tail
         const val MIN_VALID_SNR_DB = 16.0 // Above extreme-value crest of pure noise (~13 dB over 22k samples)
         val ROOM_EQ_CENTERS_HZ: DoubleArray = doubleArrayOf(140.0, 320.0, 750.0, 1800.0, 4200.0)
+        val ROOM_EQ_CENTERS_HZ_9: DoubleArray = doubleArrayOf(
+            125.0, 220.0, 400.0, 720.0, 1300.0, 2300.0, 4000.0, 6800.0, 10500.0
+        )
 
         /**
          * Detects active output hardware so the single auto-calibration button automatically picks
@@ -132,14 +135,14 @@ class AcousticRoomCalibrator {
         }
 
         /**
-         * Generates a smooth cosine-tapered exponential sine chirp (110 Hz -> 9600 Hz)
-         * spanning all 5 Room Auto-EQ perceptual bands cleanly.
+         * Generates a smooth cosine-tapered exponential sine chirp (110 Hz -> 12 000 Hz)
+         * spanning all 9 Room Auto-EQ perceptual bands (125..10 500 Hz) cleanly.
          */
         fun generateLogChirp(
             numSamples: Int = CHIRP_SAMPLES,
             sampleRate: Int = SAMPLE_RATE,
             fStartHz: Double = 110.0,
-            fEndHz: Double = 9600.0,
+            fEndHz: Double = 12_000.0,
             amplitude: Double = 0.42,
         ): FloatArray {
             val out = FloatArray(numSamples)
@@ -494,15 +497,15 @@ class AcousticRoomCalibrator {
                 (0.22 * lrAsymUs + boundaryTrimUs).coerceIn(-45.0, 45.0).toFloat()
             }
 
-            // 5. Extract zero-fatigue 5-band Room Auto-EQ (140, 320, 750, 1800, 4200 Hz)
+            // 5. Extract zero-fatigue 9-band Room Auto-EQ (125..10 500 Hz) with 1/3-octave smoothing.
             // Normalized against the exact auto-correlation spectrum of the log chirp so 0 dB tilt error.
             // With an off-axis internal mono tablet mic, attenuate >1 kHz weighting so voice timbre stays neutral.
-            val bandWeights = if (internalMonoMic) {
-                doubleArrayOf(1.0, 1.0, 1.0, 0.45, 0.25)
+            val bandWeights9 = if (internalMonoMic) {
+                doubleArrayOf(1.0, 1.0, 1.0, 1.0, 0.70, 0.45, 0.25, 0.20, 0.15)
             } else {
                 null
             }
-            val roomEqBands = extractRoomEqBands(
+            val roomEqBands = extractRoomEqBands9(
                 irL = irL,
                 peakL = stL.peakIndex,
                 irR = irR,
@@ -511,19 +514,19 @@ class AcousticRoomCalibrator {
                 peakStereo = stStereo.peakIndex,
                 chirp = chirp,
                 sampleRate = sampleRate,
-                bandWeights = bandWeights,
+                bandWeights = bandWeights9,
             )
 
             // 5b. Independent L/R asymmetric Room Auto-EQ, gain trim (+/-2 dB), and micro-delay (+/-1.5 ms)
             // Strictly disabled on the off-center built-in mono tablet mic (forces symmetric EQ & 0 Haas shift).
             val asymAllowed = !internalMonoMic && avgSnrDb >= 15.0 && stL.snrDb >= 15.0 && stR.snrDb >= 15.0
             val roomEqLeft = if (asymAllowed) {
-                extractRoomEqBandsSingleChannel(irL, stL.peakIndex, chirp, sampleRate)
+                extractRoomEqBands9SingleChannel(irL, stL.peakIndex, chirp, sampleRate)
             } else {
                 roomEqBands
             }
             val roomEqRight = if (asymAllowed) {
-                extractRoomEqBandsSingleChannel(irR, stR.peakIndex, chirp, sampleRate)
+                extractRoomEqBands9SingleChannel(irR, stR.peakIndex, chirp, sampleRate)
             } else {
                 roomEqBands
             }
@@ -563,14 +566,7 @@ class AcousticRoomCalibrator {
             )
         }
 
-        /**
-         * Computes a gentle, zero-fatigue 5-band Room Auto-EQ correction (dB) at
-         * [140, 320, 750, 1800, 4200] Hz from the early-windowed room impulse responses.
-         *
-         * Strictly bounded to [-3.5, +3.5] dB with an anti-fatigue +1.5 dB ceiling at 4.2 kHz
-         * and zero-mean normalization so overall loudness never increases.
-         */
-        fun extractRoomEqBands(
+        private fun extractRoomEqBandsForCenters(
             irL: FloatArray,
             peakL: Int,
             irR: FloatArray,
@@ -578,13 +574,18 @@ class AcousticRoomCalibrator {
             irStereo: FloatArray,
             peakStereo: Int,
             chirp: FloatArray,
-            sampleRate: Int = SAMPLE_RATE,
-            bandWeights: DoubleArray? = null,
+            centersHz: DoubleArray,
+            sampleRate: Int,
+            bandWeights: DoubleArray?,
+            maxAbsDb: Double,
+            maxBoostForFreq: (Double) -> Double,
         ): List<Float> {
-            val fftSize = 4096 // ~11.7 Hz/bin at 48 kHz -> clean resolution even at 140 Hz
+            val fftSize = 8192 // ~5.86 Hz/bin at 48 kHz -> clean resolution even at 125 Hz
             val preSamples = (sampleRate * 0.002).toInt() // 2 ms pre-peak
             val postSamples = (sampleRate * 0.045).toInt() // 45 ms early room + boundary coloration
             val winLen = (preSamples + postSamples).coerceAtMost(fftSize)
+            val loFactor = Math.pow(2.0, -1.0 / 6.0) // 1/3-octave fractional-octave lower edge
+            val hiFactor = Math.pow(2.0, 1.0 / 6.0)  // 1/3-octave fractional-octave upper edge
 
             fun bandEnergies(ir: FloatArray, peakIdx: Int): DoubleArray {
                 val re = DoubleArray(fftSize)
@@ -602,11 +603,12 @@ class AcousticRoomCalibrator {
                 fftInPlace(re, im, false)
 
                 val binHz = sampleRate.toDouble() / fftSize.toDouble()
-                val energies = DoubleArray(ROOM_EQ_CENTERS_HZ.size)
-                for (b in ROOM_EQ_CENTERS_HZ.indices) {
-                    val fc = ROOM_EQ_CENTERS_HZ[b]
-                    val kLo = max(1, ((fc * 0.72) / binHz).toInt())
-                    val kHi = min(fftSize / 2 - 1, ((fc * 1.38) / binHz).toInt()).coerceAtLeast(kLo)
+                val energies = DoubleArray(centersHz.size)
+                for (b in centersHz.indices) {
+                    val fc = centersHz[b]
+                    // 1/3-octave power-mean smoothing [fc * 2^(-1/6), fc * 2^(+1/6)] resists narrow comb notches
+                    val kLo = max(1, ((fc * loFactor) / binHz).toInt())
+                    val kHi = min(fftSize / 2 - 1, ((fc * hiFactor) / binHz).toInt()).coerceAtLeast(kLo)
                     var sum = 0.0
                     for (k in kLo..kHi) {
                         sum += re[k] * re[k] + im[k] * im[k]
@@ -636,7 +638,7 @@ class AcousticRoomCalibrator {
             val eR = bandEnergies(irR, peakR)
             val eS = bandEnergies(irStereo, peakStereo)
 
-            val rawDb = DoubleArray(ROOM_EQ_CENTERS_HZ.size) { b ->
+            val rawDb = DoubleArray(centersHz.size) { b ->
                 val meas = 0.30 * eL[b] + 0.30 * eR[b] + 0.40 * eS[b]
                 val ref = max(1e-18, refE[b])
                 10.0 * log10((meas + 1e-18) / ref)
@@ -647,23 +649,114 @@ class AcousticRoomCalibrator {
             val medianDb = sorted[sorted.size / 2]
 
             // Gentle 0.65x inversion + zero-mean shift + strict anti-fatigue bounds
+            val invClamp = maxAbsDb * 1.2
             val inverted = DoubleArray(rawDb.size) { b ->
                 val dev = rawDb[b] - medianDb
                 // Ignore tiny <0.35 dB noise ripples
-                if (abs(dev) < 0.35) 0.0 else (-0.65 * dev).coerceIn(-4.2, 4.2)
+                if (abs(dev) < 0.35) 0.0 else (-0.65 * dev).coerceIn(-invClamp, invClamp)
             }
             val meanCorr = inverted.average()
             return List(inverted.size) { b ->
-                val maxBoost = if (b == 4) 1.5 else 3.5 // Strict anti-fatigue ceiling at 4.2 kHz
+                val maxBoost = maxBoostForFreq(centersHz[b])
                 val weight = if (bandWeights != null && b < bandWeights.size) bandWeights[b].coerceIn(0.0, 1.0) else 1.0
-                val centered = (inverted[b] - meanCorr).coerceIn(-3.5, maxBoost) * weight
+                val centered = (inverted[b] - meanCorr).coerceIn(-maxAbsDb, maxBoost) * weight
                 // Quantize cleanly to 0.1 dB steps
                 (kotlin.math.round(centered * 10.0) / 10.0).toFloat()
             }
         }
 
         /**
-         * Single-channel 5-band Room Auto-EQ extraction for asymmetric Left/Right acoustic correction.
+         * Computes a gentle, zero-fatigue 9-band Room Auto-EQ correction (dB) at
+         * [125, 220, 400, 720, 1300, 2300, 4000, 6800, 10500] Hz using an 8192-point FFT
+         * and 1/3-octave fractional-octave spectral smoothing.
+         *
+         * Strictly bounded to [-4.0, +4.0] dB with anti-fatigue ceilings of +2.0 dB (>= 4000 Hz)
+         * and +1.5 dB (10500 Hz), zero-mean normalized, and quantized to 0.1 dB steps.
+         */
+        fun extractRoomEqBands9(
+            irL: FloatArray,
+            peakL: Int,
+            irR: FloatArray,
+            peakR: Int,
+            irStereo: FloatArray,
+            peakStereo: Int,
+            chirp: FloatArray,
+            sampleRate: Int = SAMPLE_RATE,
+            bandWeights: DoubleArray? = null,
+        ): List<Float> = extractRoomEqBandsForCenters(
+            irL = irL,
+            peakL = peakL,
+            irR = irR,
+            peakR = peakR,
+            irStereo = irStereo,
+            peakStereo = peakStereo,
+            chirp = chirp,
+            centersHz = ROOM_EQ_CENTERS_HZ_9,
+            sampleRate = sampleRate,
+            bandWeights = bandWeights,
+            maxAbsDb = 4.0,
+            maxBoostForFreq = { fc ->
+                when {
+                    fc >= 10_000.0 -> 1.5
+                    fc >= 4_000.0 -> 2.0
+                    else -> 4.0
+                }
+            },
+        )
+
+        /**
+         * Single-channel 9-band Room Auto-EQ extraction for asymmetric Left/Right acoustic correction.
+         */
+        fun extractRoomEqBands9SingleChannel(
+            ir: FloatArray,
+            peakIdx: Int,
+            chirp: FloatArray,
+            sampleRate: Int = SAMPLE_RATE,
+        ): List<Float> = extractRoomEqBands9(
+            irL = ir,
+            peakL = peakIdx,
+            irR = ir,
+            peakR = peakIdx,
+            irStereo = ir,
+            peakStereo = peakIdx,
+            chirp = chirp,
+            sampleRate = sampleRate,
+        )
+
+        /**
+         * Legacy 5-band Room Auto-EQ correction (dB) at [140, 320, 750, 1800, 4200] Hz
+         * with 8192-point FFT and 1/3-octave fractional-octave spectral smoothing.
+         *
+         * Strictly bounded to [-3.5, +3.5] dB with an anti-fatigue +1.5 dB ceiling at 4.2 kHz
+         * and zero-mean normalization so overall loudness never increases.
+         */
+        fun extractRoomEqBands(
+            irL: FloatArray,
+            peakL: Int,
+            irR: FloatArray,
+            peakR: Int,
+            irStereo: FloatArray,
+            peakStereo: Int,
+            chirp: FloatArray,
+            sampleRate: Int = SAMPLE_RATE,
+            bandWeights: DoubleArray? = null,
+        ): List<Float> = extractRoomEqBandsForCenters(
+            irL = irL,
+            peakL = peakL,
+            irR = irR,
+            peakR = peakR,
+            irStereo = irStereo,
+            peakStereo = peakStereo,
+            chirp = chirp,
+            centersHz = ROOM_EQ_CENTERS_HZ,
+            sampleRate = sampleRate,
+            bandWeights = bandWeights,
+            maxAbsDb = 3.5,
+            maxBoostForFreq = { fc -> if (fc >= 4_000.0) 1.5 else 3.5 },
+        )
+
+        /**
+         * Legacy single-channel 5-band Room Auto-EQ extraction for asymmetric Left/Right acoustic correction.
          */
         fun extractRoomEqBandsSingleChannel(
             ir: FloatArray,

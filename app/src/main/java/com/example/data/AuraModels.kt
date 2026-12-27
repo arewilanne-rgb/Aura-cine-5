@@ -153,8 +153,9 @@ data class AuraSettings(
     val abMatchLocked: Boolean = false,
     val strictAbReference: Boolean = false,
     val tabS8UltraCalEnabled: Boolean = true,
-    val roomEqBandsDb: List<Float> = DEFAULT_ROOM_EQ_BANDS, // 140, 320, 750, 1800, 4200 Hz (-3.5..+3.5 dB, +1.5 dB cap >= 2.5 kHz)
+    val roomEqBandsDb: List<Float> = DEFAULT_ROOM_EQ_BANDS, // 9 bands (125..10500 Hz) or legacy 5 bands (140..4200 Hz)
     val roomEqEnabled: Boolean = false,
+    val systemDspCompat: Boolean = false,
     val liveHeadTrackingEnabled: Boolean = false,
     val sceneRespiration: AuraSceneRespiration = AuraSceneRespiration.NATURAL,
     val enhance: Int = 0,
@@ -165,14 +166,27 @@ data class AuraSettings(
 ) {
     companion object {
         val ROOM_EQ_FREQS_HZ: IntArray = intArrayOf(140, 320, 750, 1800, 4200)
-        val DEFAULT_ROOM_EQ_BANDS: List<Float> = listOf(0f, 0f, 0f, 0f, 0f)
+        val ROOM_EQ_FREQS_HZ_9: IntArray = intArrayOf(125, 220, 400, 720, 1300, 2300, 4000, 6800, 10500)
+        val DEFAULT_ROOM_EQ_BANDS: List<Float> = List(9) { 0f }
 
         fun sanitizeRoomEqBands(raw: List<Float>?): List<Float> {
-            if (raw == null || raw.size != 5) return DEFAULT_ROOM_EQ_BANDS
-            return List(5) { idx ->
-                val v = raw[idx].takeIf { it.isFinite() } ?: 0f
-                val maxBoost = if (idx == 4) 1.5f else 3.5f
-                v.coerceIn(-3.5f, maxBoost)
+            if (raw == null) return DEFAULT_ROOM_EQ_BANDS
+            return when (raw.size) {
+                9 -> List(9) { idx ->
+                    val v = raw[idx].takeIf { it.isFinite() } ?: 0f
+                    val maxBoost = when {
+                        idx == 8 -> 1.5f
+                        idx >= 6 -> 2.0f
+                        else -> 4.0f
+                    }
+                    v.coerceIn(-4.0f, maxBoost)
+                }
+                5 -> List(5) { idx ->
+                    val v = raw[idx].takeIf { it.isFinite() } ?: 0f
+                    val maxBoost = if (idx == 4) 1.5f else 3.5f
+                    v.coerceIn(-3.5f, maxBoost)
+                }
+                else -> DEFAULT_ROOM_EQ_BANDS
             }
         }
     }
@@ -197,6 +211,8 @@ data class AuraTelemetry(
     val isExternalOutput: Boolean = false,
     val isLandscape: Boolean = false,
     val volumeDb: Float = -6f,
+    val systemDspConflict: Boolean = false,
+    val systemDspLabel: String = "",
     val abGainDb: Float = 0f,
     val abScene: String = "",
     val cpuLoadPct: Float = 0f,

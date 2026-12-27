@@ -1,5 +1,6 @@
 package com.example.player.dsp
 
+import com.example.player.AcousticRoomCalibrator
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -29,11 +30,20 @@ class Limiter : DspStage {
     private val devAirLift = StereoBiquad()
     private var configuredProfile: DeviceProfileSpec? = null
 
-    // 5-band acoustic Room Auto-EQ (speakers-only, independent L/R curves + micro-delay + L/R gain trim)
-    private val roomEqLeft = Array(5) { MonoBiquad() }
-    private val roomEqRight = Array(5) { MonoBiquad() }
-    private val configuredRoomEqLeftDb = DoubleArray(5)
-    private val configuredRoomEqRightDb = DoubleArray(5)
+    // SmartAmp < 68 Hz volume-coupled dynamic excursion guard (Tab S8 Ultra NEXT/CUSTOM speakers only)
+    private var s8uSubLpA = 0.00886
+    private var s8uSubLpL = 0.0
+    private var s8uSubLpR = 0.0
+    private var s8uSubEnv = 0.0
+
+    // Up to 9-band acoustic Room Auto-EQ (speakers-only, independent L/R curves + micro-delay + L/R gain trim)
+    // Accepts legacy 5-band [140..4200 Hz] and 9-band [125..10500 Hz] profiles with zero allocation in process().
+    private val roomEqLeft = Array(9) { MonoBiquad() }
+    private val roomEqRight = Array(9) { MonoBiquad() }
+    private val configuredRoomEqLeftDb = DoubleArray(9)
+    private val configuredRoomEqRightDb = DoubleArray(9)
+    private var activeRoomEqCount = 5
+    private var roomEqWasActive = false
     private var roomGainTrimL = 1.0
     private var roomGainTrimR = 1.0
     private var roomDelayBufL = DoubleArray(256)
@@ -252,6 +262,7 @@ class Limiter : DspStage {
         doseUpAlpha = 1.0 - exp(-1.0 / (sampleRateHz * l7.DOSE_TAU_UP_S))
         doseDownAlpha = 1.0 - exp(-1.0 / (sampleRateHz * l7.DOSE_TAU_DOWN_S))
         excLpA = 1.0 - exp(-2.0 * PI * l7.EXC_GUARD_LP_HZ / sampleRateHz)
+        s8uSubLpA = 1.0 - exp(-2.0 * PI * 68.0 / sampleRateHz)
         excAtk = 1.0 - exp(-1.0 / (sampleRateHz * 0.008))
         excRel = 1.0 - exp(-1.0 / (sampleRateHz * 0.095))
         val l5 = DspTuning.L5_SideAndSpatial
@@ -313,10 +324,12 @@ class Limiter : DspStage {
         dirLr4.resetState()
         addLr4.resetState()
         devHpf.resetState(); devLowPunch.resetState(); devWarmMid.resetState(); devAirLift.resetState()
-        for (i in 0 until 5) {
+        for (i in 0 until 9) {
             roomEqLeft[i].resetState()
             roomEqRight[i].resetState()
         }
+        roomEqWasActive = false
+        s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
         roomDelayBufL.fill(0.0); roomDelayBufR.fill(0.0); roomDelayW = 0
         hrtfPinnaNotch.resetState()
         fatigueBand.resetState()
@@ -367,13 +380,14 @@ class Limiter : DspStage {
         devAirLift.setPeakingAnalogMatched(sampleRateHz, profile.airLiftHz, profile.airLiftQ, profile.airLiftDb)
     }
 
-    /** Configures the 5-band speakers-only Room Auto-EQ symmetrically (140, 320, 750, 1800, 4200 Hz, Q=1.15). */
+    /** Configures the speakers-only Room Auto-EQ symmetrically (legacy 5-band or 9-band 125..10500 Hz). */
     fun configureRoomEq(bandsDb: List<Float>) {
         configureRoomEqAsymmetric(bandsDb, bandsDb, 0f, 0f)
     }
 
     /**
-     * Configures independent L/R 5-band Room Auto-EQ, L/R gain trim (+/-2.0 dB), and micro-delay alignment (+/-1.5 ms).
+     * Configures independent L/R Room Auto-EQ (5-band legacy [140..4200 Hz, Q=1.15] or
+     * 9-band [125..10500 Hz, Q=1.45]), L/R gain trim (+/-2.0 dB), and micro-delay alignment (+/-1.5 ms).
      */
     fun configureRoomEqAsymmetric(
         leftBandsDb: List<Float>,
@@ -381,14 +395,38 @@ class Limiter : DspStage {
         lrGainTrimDb: Float = 0f,
         lrDelayMicros: Float = 0f,
     ) {
-        var changed = roomEqDirty
+        val newCount = if (leftBandsDb.size == 9 || rightBandsDb.size == 9) 9 else 5
+        var changed = roomEqDirty || (newCount != activeRoomEqCount)
+        activeRoomEqCount = newCount
+        val centers = if (newCount == 9) {
+            AcousticRoomCalibrator.ROOM_EQ_CENTERS_HZ_9
+        } else {
+            AcousticRoomCalibrator.ROOM_EQ_CENTERS_HZ
+        }
+        val minGain = if (newCount == 9) -4.0 else -3.5
         var anyActive = false
-        for (i in 0 until 5) {
-            val maxGain = if (i == 4) 1.5 else 3.5
-            val rawL = leftBandsDb.getOrNull(i)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
-            val rawR = rightBandsDb.getOrNull(i)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
-            val clL = rawL.coerceIn(-3.5, maxGain)
-            val clR = rawR.coerceIn(-3.5, maxGain)
+        for (i in 0 until 9) {
+            val clL: Double
+            val clR: Double
+            if (i < newCount) {
+                val fc = centers[i]
+                val maxGain = if (newCount == 9) {
+                    when {
+                        fc >= 10_000.0 -> 1.5
+                        fc >= 4_000.0 -> 2.0
+                        else -> 4.0
+                    }
+                } else {
+                    if (i == 4) 1.5 else 3.5
+                }
+                val rawL = leftBandsDb.getOrNull(i)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
+                val rawR = rightBandsDb.getOrNull(i)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
+                clL = rawL.coerceIn(minGain, maxGain)
+                clR = rawR.coerceIn(minGain, maxGain)
+            } else {
+                clL = 0.0
+                clR = 0.0
+            }
             if (abs(clL - configuredRoomEqLeftDb[i]) > 0.005) {
                 configuredRoomEqLeftDb[i] = clL
                 changed = true
@@ -397,7 +435,7 @@ class Limiter : DspStage {
                 configuredRoomEqRightDb[i] = clR
                 changed = true
             }
-            if (abs(configuredRoomEqLeftDb[i]) > 0.03 || abs(configuredRoomEqRightDb[i]) > 0.03) {
+            if (i < newCount && (abs(configuredRoomEqLeftDb[i]) > 0.03 || abs(configuredRoomEqRightDb[i]) > 0.03)) {
                 anyActive = true
             }
         }
@@ -420,10 +458,20 @@ class Limiter : DspStage {
     }
 
     private fun applyRoomEqCoefficients() {
-        val freqs = doubleArrayOf(140.0, 320.0, 750.0, 1800.0, 4200.0)
-        for (i in 0 until 5) {
-            roomEqLeft[i].setPeakingAnalogMatched(sampleRateHz, freqs[i], 1.15, configuredRoomEqLeftDb[i])
-            roomEqRight[i].setPeakingAnalogMatched(sampleRateHz, freqs[i], 1.15, configuredRoomEqRightDb[i])
+        val is9 = activeRoomEqCount == 9
+        val freqs = if (is9) {
+            AcousticRoomCalibrator.ROOM_EQ_CENTERS_HZ_9
+        } else {
+            AcousticRoomCalibrator.ROOM_EQ_CENTERS_HZ
+        }
+        val q = if (is9) 1.45 else 1.15
+        for (i in 0 until activeRoomEqCount) {
+            roomEqLeft[i].setPeakingAnalogMatched(sampleRateHz, freqs[i], q, configuredRoomEqLeftDb[i])
+            roomEqRight[i].setPeakingAnalogMatched(sampleRateHz, freqs[i], q, configuredRoomEqRightDb[i])
+        }
+        for (i in activeRoomEqCount until 9) {
+            roomEqLeft[i].resetState()
+            roomEqRight[i].resetState()
         }
         roomEqDirty = false
     }
@@ -536,15 +584,34 @@ class Limiter : DspStage {
             sR = devWarmMid.processR(sR)
             sL = devAirLift.processL(sL)
             sR = devAirLift.processR(sR)
+            // SmartAmp < 68 Hz dynamic excursion guard coupled to real hardware volumeDb (Tab S8U NEXT/CUSTOM speakers only)
+            val s8uActive = frame.isNextOrCustom && !frame.isExternalEffective &&
+                frame.deviceProfile === DeviceProfileSpec.TAB_S8_ULTRA && frame.smartAmpVolDrive > 0.0
+            if (s8uActive) {
+                s8uSubLpL += s8uSubLpA * (sL - s8uSubLpL)
+                s8uSubLpR += s8uSubLpA * (sR - s8uSubLpR)
+                val s8uSubA = max(abs(s8uSubLpL), abs(s8uSubLpR))
+                s8uSubEnv += (if (s8uSubA > s8uSubEnv) excAtk else excRel) * (s8uSubA - s8uSubEnv)
+                val s8uSubCut = 0.55 * frame.smartAmpVolDrive * smoothStep(0.055, 0.165, s8uSubEnv)
+                if (s8uSubCut > 1e-4) {
+                    sL -= s8uSubCut * s8uSubLpL
+                    sR -= s8uSubCut * s8uSubLpR
+                }
+            } else if (s8uSubEnv != 0.0 || s8uSubLpL != 0.0 || s8uSubLpR != 0.0) {
+                s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
+            }
             outL += frame.deviceEqMixSm * (sL - outL)
             outR += frame.deviceEqMixSm * (sR - outR)
+        } else if (s8uSubEnv != 0.0 || s8uSubLpL != 0.0 || s8uSubLpR != 0.0) {
+            s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
         }
 
-        // 5-band Asymmetric L/R Room Auto-EQ + L/R trim + micro-delay (speakers-only, 0-diff bypass on headphones or off)
+        // Up to 9-band Asymmetric L/R Room Auto-EQ + L/R trim + micro-delay (speakers-only, 0-diff bypass on headphones or off)
         if (frame.roomEqMixSm > 1e-4 && hasNonZeroRoomEq && !frame.isExternalEffective) {
+            roomEqWasActive = true
             var rEqL = outL
             var rEqR = outR
-            for (i in 0 until 5) {
+            for (i in 0 until activeRoomEqCount) {
                 if (abs(configuredRoomEqLeftDb[i]) > 0.03) {
                     rEqL = roomEqLeft[i].process(rEqL)
                 }
@@ -563,6 +630,15 @@ class Limiter : DspStage {
             }
             outL += frame.roomEqMixSm * (rEqL - outL)
             outR += frame.roomEqMixSm * (rEqR - outR)
+        } else if (roomEqWasActive) {
+            for (i in 0 until 9) {
+                roomEqLeft[i].resetState()
+                roomEqRight[i].resetState()
+            }
+            roomDelayBufL.fill(0.0)
+            roomDelayBufR.fill(0.0)
+            roomDelayW = 0
+            roomEqWasActive = false
         }
 
         // [LOOP 7] Long-Duration Ear-Fatigue Shield Suite (Next/Custom only; strictly 0.00 dB on V66/CURRENT)

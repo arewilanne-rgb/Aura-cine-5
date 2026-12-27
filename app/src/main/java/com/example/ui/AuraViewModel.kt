@@ -138,7 +138,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val t = state.telemetry
             if (t.isExternalOutput == snapshot.isExternalOutput &&
                 t.isLandscape == snapshot.isLandscape &&
-                kotlin.math.abs(t.volumeDb - snapshot.volumeDb) < 0.25f
+                kotlin.math.abs(t.volumeDb - snapshot.volumeDb) < 0.25f &&
+                t.systemDspConflict == snapshot.systemDspConflict &&
+                t.systemDspLabel == snapshot.systemDspLabel
             ) {
                 state
             } else {
@@ -147,6 +149,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         isExternalOutput = snapshot.isExternalOutput,
                         isLandscape = snapshot.isLandscape,
                         volumeDb = snapshot.volumeDb,
+                        systemDspConflict = snapshot.systemDspConflict,
+                        systemDspLabel = snapshot.systemDspLabel,
                     )
                 )
             }
@@ -845,6 +849,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.save(updated) }
     }
     fun toggleRoomEq(enabled: Boolean) = updateSettings { it.copy(roomEqEnabled = enabled) }
+    fun setSystemDspCompat(enabled: Boolean) = updateSettings { it.copy(systemDspCompat = enabled) }
     fun toggleLiveHeadTracking(enabled: Boolean) {
         updateSettings { it.copy(liveHeadTrackingEnabled = enabled) }
         if (!enabled) {

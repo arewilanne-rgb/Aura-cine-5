@@ -846,6 +846,7 @@ fun AuraBrowserScreen(
             onPauseVideos = viewModel::pausePageVideos,
             onExportTelemetryCsv = { csvExportLauncher.launch("aura_cine_telemetry.csv") },
             onResetDefaults = viewModel::resetDefaults,
+            onToggleSystemDspCompat = viewModel::setSystemDspCompat,
         )
     }
 }

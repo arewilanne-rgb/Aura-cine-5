@@ -295,6 +295,8 @@ class DspFrame {
     var isAutoLook: Boolean = false
     var isBaselineLook: Boolean = true
     var isExternalEffective: Boolean = false
+    var systemDspCompat: Boolean = false
+    var smartAmpVolDrive: Double = 1.0
     var isLandscape: Boolean = true
     var nightModeActive: Boolean = false
     var abMatchEnabled: Boolean = false

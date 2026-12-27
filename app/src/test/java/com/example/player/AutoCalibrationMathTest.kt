@@ -229,21 +229,24 @@ class AutoCalibrationMathTest {
     }
 
     @Test
-    fun roomEqExtractorReturnsNearFlatOnFlatRoomCuts320HzPeakAndCaps4k2Treble() {
+    fun roomEqExtractorReturns9BandNearFlatCutsResonanceAndCapsTreble() {
+        assertEquals(52_800, AcousticRoomCalibrator.CHIRP_SAMPLES)
+        assertEquals(72_000, AcousticRoomCalibrator.SLOT_SAMPLES)
+        assertEquals(9, AcousticRoomCalibrator.ROOM_EQ_CENTERS_HZ_9.size)
         val chirp = AcousticRoomCalibrator.generateLogChirp()
 
-        // 1. Flat dry room -> extracted 5-band EQ stays near 0 dB (|db| <= 0.45 dB)
+        // 1. Flat dry room -> extracted 9-band EQ stays near 0 dB (|db| <= 0.45 dB)
         val flatRec = synthesizeRoomRecording(chirp = chirp, reverbGain = 0.0, noiseAmp = 0.0005)
         val flatRes = AcousticRoomCalibrator.analyzeRecording(flatRec, chirp)
         assertTrue("Flat room capture must succeed", flatRes.success)
-        assertEquals(5, flatRes.roomEqBandsDb.size)
+        assertEquals(9, flatRes.roomEqBandsDb.size)
         for ((idx, db) in flatRes.roomEqBandsDb.withIndex()) {
-            assertTrue("Flat room band $idx should stay near 0 dB (got $db)", abs(db) <= 0.45f)
+            assertTrue("Flat room 9-band[$idx] should stay near 0 dB (got $db)", abs(db) <= 0.45f)
         }
 
-        // 2. Synthetic +6 dB 320 Hz desk resonance -> band 1 (320 Hz) must receive a clean cut in [-3.5, -1.2] dB
+        // 2. Synthetic +6 dB 400 Hz desk resonance -> band 2 (400 Hz) must receive a clean cut in [-4.0, -1.2] dB
         val bqPeak = com.example.player.dsp.MonoBiquad().apply {
-            setPeaking(AcousticRoomCalibrator.SAMPLE_RATE.toDouble(), 320.0, 1.15, 6.0)
+            setPeaking(AcousticRoomCalibrator.SAMPLE_RATE.toDouble(), 400.0, 1.45, 6.0)
         }
         val resonantRec = flatRec.copyOf()
         for (i in resonantRec.indices) {
@@ -252,27 +255,117 @@ class AutoCalibrationMathTest {
         val resPeak = AcousticRoomCalibrator.analyzeRecording(resonantRec, chirp)
         assertTrue("Resonant room capture must succeed", resPeak.success)
         assertTrue(
-            "320 Hz desk resonance must produce a cut at band 1 (got ${resPeak.roomEqBandsDb})",
-            resPeak.roomEqBandsDb[1] in -3.5f..-1.2f,
+            "400 Hz desk resonance must produce a cut at band 2 (got ${resPeak.roomEqBandsDb})",
+            resPeak.roomEqBandsDb[2] in -4.0f..-1.2f,
         )
         for ((idx, db) in resPeak.roomEqBandsDb.withIndex()) {
-            val maxAllowed = if (idx == 4) 1.5f else 3.5f
-            assertTrue("Band $idx must respect anti-fatigue bounds [-3.5, $maxAllowed] (got $db)", db in -3.5f..maxAllowed)
+            val fc = AcousticRoomCalibrator.ROOM_EQ_CENTERS_HZ_9[idx]
+            val maxAllowed = when {
+                fc >= 10_000.0 -> 1.5f
+                fc >= 4_000.0 -> 2.0f
+                else -> 4.0f
+            }
+            assertTrue("9-band[$idx] (${fc} Hz) must respect [-4.0, $maxAllowed] (got $db)", db in -4.0f..maxAllowed)
         }
 
-        // 3. Severe -9 dB dip at 4.2 kHz -> band 4 must NEVER exceed +1.5 dB anti-fatigue cap
-        val bqDip = com.example.player.dsp.MonoBiquad().apply {
-            setPeaking(AcousticRoomCalibrator.SAMPLE_RATE.toDouble(), 4200.0, 1.15, -9.0)
+        // 3. Severe -9 dB dips at 4.0 kHz (idx 6), 6.8 kHz (idx 7), and 10.5 kHz (idx 8)
+        // Must strictly honor anti-fatigue caps: <= +2.0 dB @ 4/6.8 kHz, <= +1.5 dB @ 10.5 kHz
+        val dip4k = com.example.player.dsp.MonoBiquad().apply {
+            setPeaking(AcousticRoomCalibrator.SAMPLE_RATE.toDouble(), 4000.0, 1.45, -9.0)
+        }
+        val dip6k8 = com.example.player.dsp.MonoBiquad().apply {
+            setPeaking(AcousticRoomCalibrator.SAMPLE_RATE.toDouble(), 6800.0, 1.45, -9.0)
+        }
+        val dip10k5 = com.example.player.dsp.MonoBiquad().apply {
+            setPeaking(AcousticRoomCalibrator.SAMPLE_RATE.toDouble(), 10_500.0, 1.45, -9.0)
         }
         val dullRec = flatRec.copyOf()
         for (i in dullRec.indices) {
-            dullRec[i] = bqDip.process(dullRec[i].toDouble()).toFloat()
+            var s = dullRec[i].toDouble()
+            s = dip4k.process(s)
+            s = dip6k8.process(s)
+            s = dip10k5.process(s)
+            dullRec[i] = s.toFloat()
         }
         val resDip = AcousticRoomCalibrator.analyzeRecording(dullRec, chirp)
-        assertTrue("4.2 kHz dip capture must succeed", resDip.success)
+        assertTrue("High-band dip capture must succeed", resDip.success)
         assertTrue(
-            "4.2 kHz band must strictly honor +1.5 dB anti-fatigue cap (got ${resDip.roomEqBandsDb[4]})",
-            resDip.roomEqBandsDb[4] <= 1.501f && resDip.roomEqBandsDb[4] >= 0.4f,
+            "4.0 kHz band must strictly honor +2.0 dB anti-fatigue cap (got ${resDip.roomEqBandsDb[6]})",
+            resDip.roomEqBandsDb[6] in 0.4f..2.001f,
+        )
+        assertTrue(
+            "6.8 kHz band must strictly honor +2.0 dB anti-fatigue cap (got ${resDip.roomEqBandsDb[7]})",
+            resDip.roomEqBandsDb[7] in 0.4f..2.001f,
+        )
+        assertTrue(
+            "10.5 kHz band must strictly honor +1.5 dB anti-fatigue cap (got ${resDip.roomEqBandsDb[8]})",
+            resDip.roomEqBandsDb[8] in 0.3f..1.501f,
+        )
+    }
+
+    @Test
+    fun oneThirdOctaveSmoothingResistsNarrowCombNotchesAndPreserves5BandLegacy() {
+        val sr = AcousticRoomCalibrator.SAMPLE_RATE
+        val chirp = AcousticRoomCalibrator.generateLogChirp()
+        val pad = 512
+        val tail = 1024
+
+        fun peakOf(ir: FloatArray): Int {
+            var idx = pad
+            var best = 0.0
+            for (i in ir.indices) {
+                val a = abs(ir[i].toDouble())
+                if (a > best) {
+                    best = a
+                    idx = i
+                }
+            }
+            return idx
+        }
+
+        val flatChirp = FloatArray(pad + chirp.size + tail)
+        for (i in chirp.indices) flatChirp[pad + i] = chirp[i] * 0.80f
+
+        // Strong narrow comb-filter reflection (delay = 240 samples = 5 ms -> 200 Hz comb spacing)
+        val combChirp = flatChirp.copyOf()
+        for (i in chirp.indices) {
+            combChirp[pad + 240 + i] += chirp[i] * -0.55f
+        }
+        val irComb = AcousticRoomCalibrator.crossCorrelateFft(combChirp, chirp)
+        val peakComb = peakOf(irComb)
+
+        val bands9 = AcousticRoomCalibrator.extractRoomEqBands9SingleChannel(irComb, peakComb, chirp, sr)
+        assertEquals(9, bands9.size)
+        // Above 1 kHz, 1/3-octave band spans >= 1.5 full comb cycles -> smoothed EQ must stay calm (<= 1.6 dB swing)
+        for (idx in 4..8) {
+            assertTrue(
+                "1/3-octave smoothing must prevent wild comb-notch swings at band $idx (got ${bands9[idx]} dB, all=$bands9)",
+                abs(bands9[idx]) <= 1.6f,
+            )
+        }
+
+        // Legacy 5-band backward compatibility on ROOM_EQ_CENTERS_HZ ([140, 320, 750, 1800, 4200])
+        val irFlat = AcousticRoomCalibrator.crossCorrelateFft(flatChirp, chirp)
+        val peakFlat = peakOf(irFlat)
+        val legacyFlat = AcousticRoomCalibrator.extractRoomEqBandsSingleChannel(irFlat, peakFlat, chirp, sr)
+        assertEquals(5, legacyFlat.size)
+        for ((idx, db) in legacyFlat.withIndex()) {
+            assertTrue("Legacy 5-band flat[$idx] should stay near 0 dB (got $db)", abs(db) <= 0.45f)
+        }
+        val bqDip4k2 = com.example.player.dsp.MonoBiquad().apply {
+            setPeaking(sr.toDouble(), 4200.0, 1.15, -9.0)
+        }
+        val dip4k2Chirp = FloatArray(flatChirp.size)
+        for (i in flatChirp.indices) {
+            dip4k2Chirp[i] = bqDip4k2.process(flatChirp[i].toDouble()).toFloat()
+        }
+        val irDip4k2 = AcousticRoomCalibrator.crossCorrelateFft(dip4k2Chirp, chirp)
+        val peakDip = peakOf(irDip4k2)
+        val legacyDip = AcousticRoomCalibrator.extractRoomEqBandsSingleChannel(irDip4k2, peakDip, chirp, sr)
+        assertEquals(5, legacyDip.size)
+        assertTrue(
+            "Legacy 5-band 4.2 kHz must strictly honor +1.5 dB anti-fatigue cap (got ${legacyDip[4]})",
+            legacyDip[4] in 0.4f..1.501f,
         )
     }
 
@@ -281,7 +374,7 @@ class AutoCalibrationMathTest {
         val chirp = AcousticRoomCalibrator.generateLogChirp()
         val asymRec = synthesizeRoomRecording(chirp = chirp, directDelayL = 240, directDelayR = 244, reverbGain = 0.01)
         val bqDip = com.example.player.dsp.MonoBiquad().apply {
-            setPeaking(AcousticRoomCalibrator.SAMPLE_RATE.toDouble(), 4200.0, 1.15, -9.0)
+            setPeaking(AcousticRoomCalibrator.SAMPLE_RATE.toDouble(), 10_500.0, 1.45, -9.0)
         }
         val filtered = asymRec.copyOf()
         for (i in filtered.indices) {
@@ -292,6 +385,7 @@ class AutoCalibrationMathTest {
         val refRes = AcousticRoomCalibrator.analyzeRecording(filtered, chirp, internalMonoMic = false)
 
         assertTrue("Internal mono mic calibration must succeed", monoRes.success)
+        assertEquals(9, monoRes.roomEqBandsDb.size)
         assertEquals("Internal mono mic must never apply L/R gain trim", 0f, monoRes.lrGainTrimDb, 1e-4f)
         assertEquals("Internal mono mic must never apply L/R Haas delay", 0f, monoRes.lrDelayMicros, 1e-4f)
         assertEquals("Internal mono mic must enforce symmetric L/R EQ", monoRes.roomEqBandsDb, monoRes.roomEqBandsLeftDb)
@@ -301,8 +395,8 @@ class AutoCalibrationMathTest {
             monoRes.xtcCalOffsetUs in -18f..18f,
         )
         assertTrue(
-            "Internal mono mic must attenuate 4.2 kHz boost vs full-band mode (mono=${monoRes.roomEqBandsDb[4]}, ref=${refRes.roomEqBandsDb[4]})",
-            abs(monoRes.roomEqBandsDb[4]) < abs(refRes.roomEqBandsDb[4]) * 0.5f,
+            "Internal mono mic must attenuate 10.5 kHz boost vs full-band mode (mono=${monoRes.roomEqBandsDb[8]}, ref=${refRes.roomEqBandsDb[8]})",
+            abs(monoRes.roomEqBandsDb[8]) < abs(refRes.roomEqBandsDb[8]) * 0.5f,
         )
     }
 

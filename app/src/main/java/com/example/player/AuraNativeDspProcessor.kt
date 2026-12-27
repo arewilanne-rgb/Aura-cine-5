@@ -103,6 +103,7 @@ class AuraNativeDspProcessor(
         val roomLrDelayMicros: Float = 0f,
         val neuralBassDepth: Float = 1.00f,
         val neuralVoiceRemix: Float = 1.00f,
+        val systemDspCompat: Boolean = false,
     ) {
         companion object {
             fun from(
@@ -162,6 +163,7 @@ class AuraNativeDspProcessor(
                     liveFaceDetected = if (useLivePose) liveHeadPose.faceDetected else true,
                     neuralBassDepth = settings.neuralBassDepth.coerceIn(0.0f, 1.50f),
                     neuralVoiceRemix = settings.neuralVoiceRemix.coerceIn(0.0f, 1.50f),
+                    systemDspCompat = settings.systemDspCompat,
                 )
             }
         }
@@ -515,15 +517,19 @@ class AuraNativeDspProcessor(
         }
         val widthGain = (1.0 + (spaceWidthMul - 1.0) * (0.45 + 0.55 * cfg.immersion.toDouble()) *
             (if (modeProfile.widthV66Override > 0.0) modeProfile.widthV66Override else 0.90 + 0.20 * effPlaneSep) * tuneGainFactor) * lk.widthMul
+        val systemDspCompatEffective = cfg.systemDspCompat && isNextOrCustom && !isExternalEffective
+        val sysCompatAmbMul = if (systemDspCompatEffective) 0.55 else 1.0
+        val sysCompatXtcMul = if (systemDspCompatEffective) 0.35 else 1.0
+
         val roomMix = if (cfg.space == AuraSpaceMode.STEREO) {
             lk.stereoRoomFloor
         } else {
             (0.05 + 0.16 * cfg.room.toDouble()) * (if (cfg.cinema) 1.24 else 1.0) *
-                modeProfile.roomModeScale * lk.roomMul * (0.80 + 0.20 * tuneGainFactor)
+                modeProfile.roomModeScale * lk.roomMul * (0.80 + 0.20 * tuneGainFactor) * sysCompatAmbMul
         }
         val rearMix = if (isNextOrCustom && cfg.space != AuraSpaceMode.STEREO) {
             (0.16 + 0.26 * cfg.immersion.toDouble()) * lk.roomMul *
-                (if (cfg.space == AuraSpaceMode.AURA) 1.18 else 1.0) * tuneGainFactor
+                (if (cfg.space == AuraSpaceMode.AURA) 1.18 else 1.0) * tuneGainFactor * sysCompatAmbMul
         } else {
             0.0
         }
@@ -601,7 +607,7 @@ class AuraNativeDspProcessor(
             val portraitGuard = if (cfg.isLandscape) 1.0 else 0.56
             val rawXtc = (0.38 + 0.24 * cfg.immersion.toDouble()) * portraitGuard *
                 (if (cfg.space == AuraSpaceMode.AURA) 1.16 else 0.96) * (0.80 + 0.20 * tuneGainFactor)
-            rawXtc.coerceIn(0.0, l5.XTC_RAW_MIX_CAP)
+            rawXtc.coerceIn(0.0, l5.XTC_RAW_MIX_CAP) * sysCompatXtcMul
         } else {
             0.0
         }
@@ -652,6 +658,15 @@ class AuraNativeDspProcessor(
         f.isAutoLook = isAutoLook
         f.isBaselineLook = isBaselineLook
         f.isExternalEffective = isExternalEffective
+        f.systemDspCompat = systemDspCompatEffective
+        val volNorm = ((cfg.volumeDb + 36f) / 36f).coerceIn(0f, 1f).toDouble()
+        val volT = ((volNorm - 0.35) / 0.45).coerceIn(0.0, 1.0)
+        val volSs = volT * volT * (3.0 - 2.0 * volT)
+        f.smartAmpVolDrive = if (isNextOrCustom && !isExternalEffective && cfg.tabS8UltraCalEnabled) {
+            0.35 + 0.65 * volSs
+        } else {
+            0.0
+        }
         f.isLandscape = cfg.isLandscape
         f.nightModeActive = cfg.nightMode
         f.abMatchEnabled = cfg.abMatchEnabled

@@ -23,6 +23,8 @@ data class DeviceAudioSnapshot(
     val isExternalOutput: Boolean,
     val isLandscape: Boolean,
     val volumeDb: Float,
+    val systemDspConflict: Boolean = false,
+    val systemDspLabel: String = "",
 )
 
 class DeviceAudioProbe(private val context: Context) {
@@ -43,6 +45,8 @@ class DeviceAudioProbe(private val context: Context) {
 
     private var deviceCallback: AudioDeviceCallback? = null
     private var volumeObserver: ContentObserver? = null
+    private var dspSettingsObserver: ContentObserver? = null
+    private var spatializerListener: Any? = null
 
     fun currentSnapshot(): DeviceAudioSnapshot = cachedSnapshot
 
@@ -88,7 +92,7 @@ class DeviceAudioProbe(private val context: Context) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
                     if (uri != null && uri != Settings.System.CONTENT_URI) {
                         val key = uri.lastPathSegment?.lowercase().orEmpty()
-                        if (!key.contains("volume_music")) return
+                        if (!key.contains("volume_music") && !isSystemDspSettingKey(key)) return
                     }
                     val prev = cachedSnapshot
                     val next = refreshVolumeOnly()
@@ -104,6 +108,73 @@ class DeviceAudioProbe(private val context: Context) {
                 )
             }
         }
+        if (dspSettingsObserver == null) {
+            val observer = object : ContentObserver(handler) {
+                override fun onChange(selfChange: Boolean) {
+                    onChange(selfChange, null)
+                }
+
+                override fun onChange(selfChange: Boolean, uri: Uri?) {
+                    if (uri != null &&
+                        uri != Settings.Global.CONTENT_URI &&
+                        uri != Settings.Secure.CONTENT_URI
+                    ) {
+                        val key = uri.lastPathSegment?.lowercase().orEmpty()
+                        if (!isSystemDspSettingKey(key)) return
+                    }
+                    val prev = cachedSnapshot
+                    val next = refreshVolumeOnly()
+                    if (next != prev) onChanged(next)
+                }
+            }
+            dspSettingsObserver = observer
+            runCatching {
+                context.contentResolver.registerContentObserver(
+                    Settings.Global.CONTENT_URI,
+                    true,
+                    observer
+                )
+            }
+            runCatching {
+                context.contentResolver.registerContentObserver(
+                    Settings.Secure.CONTENT_URI,
+                    true,
+                    observer
+                )
+            }
+        }
+        val am = audioManager
+        if (spatializerListener == null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2 &&
+            am != null
+        ) {
+            runCatching {
+                val listener = object : android.media.Spatializer.OnSpatializerStateChangedListener {
+                    override fun onSpatializerEnabledChanged(
+                        spat: android.media.Spatializer,
+                        enabled: Boolean,
+                    ) {
+                        val prev = cachedSnapshot
+                        val next = refreshVolumeOnly()
+                        if (next != prev) onChanged(next)
+                    }
+
+                    override fun onSpatializerAvailableChanged(
+                        spat: android.media.Spatializer,
+                        available: Boolean,
+                    ) {
+                        val prev = cachedSnapshot
+                        val next = refreshVolumeOnly()
+                        if (next != prev) onChanged(next)
+                    }
+                }
+                am.spatializer.addOnSpatializerStateChangedListener(
+                    { command -> handler.post(command) },
+                    listener
+                )
+                spatializerListener = listener
+            }
+        }
         onChanged(refresh())
     }
 
@@ -116,16 +187,111 @@ class DeviceAudioProbe(private val context: Context) {
             runCatching { context.contentResolver.unregisterContentObserver(obs) }
         }
         volumeObserver = null
+        dspSettingsObserver?.let { obs ->
+            runCatching { context.contentResolver.unregisterContentObserver(obs) }
+        }
+        dspSettingsObserver = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2 && spatializerListener != null) {
+            runCatching {
+                val listener = spatializerListener as? android.media.Spatializer.OnSpatializerStateChangedListener
+                if (listener != null) {
+                    audioManager?.spatializer?.removeOnSpatializerStateChangedListener(listener)
+                }
+            }
+        }
+        spatializerListener = null
     }
 
     private fun readSnapshotForRoute(route: ActiveAudioRoute): DeviceAudioSnapshot {
         val isLandscape =
             context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val volumeDb = estimateVolumeDb(audioManager, route.deviceType)
+        val (dspConflict, dspLabel) = detectSystemDspConflict(
+            context = context,
+            audioManager = audioManager,
+            isExternalOutput = route.isExternal,
+        )
         return DeviceAudioSnapshot(
             isExternalOutput = route.isExternal,
             isLandscape = isLandscape,
             volumeDb = volumeDb,
+            systemDspConflict = dspConflict,
+            systemDspLabel = dspLabel,
+        )
+    }
+
+    private fun isSystemDspSettingKey(key: String): Boolean {
+        return SYSTEM_DSP_SETTING_KEYS.any { key == it }
+    }
+
+    private fun detectSystemDspConflict(
+        context: Context,
+        audioManager: AudioManager?,
+        isExternalOutput: Boolean,
+    ): Pair<Boolean, String> = runCatching {
+        if (isExternalOutput) return@runCatching false to ""
+        val labels = ArrayList<String>(3)
+
+        // 1. Android Spatializer (API 32+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2 && audioManager != null) {
+            val spatializerOn = runCatching {
+                audioManager.spatializer.let { it.isAvailable && it.isEnabled }
+            }.getOrDefault(false)
+            if (spatializerOn) {
+                labels.add("Spatializer Android")
+            }
+        }
+
+        val cr = context.contentResolver
+
+        // 2. Samsung Dolby Atmos (prefer explicit state key over remembered mode key)
+        val dolbyState = readSettingIntOrNull(cr, "dolby_atmos_state")
+        val dolbyActive = if (dolbyState != null) {
+            dolbyState > 0
+        } else {
+            (readSettingIntOrNull(cr, "dolby_atmos_mode") ?: 0) > 0
+        }
+        if (dolbyActive) {
+            labels.add("Dolby Atmos Samsung")
+        }
+
+        // 3. Samsung Adapt Sound / SoundAlive
+        val adaptActive = ADAPT_SOUND_SETTING_KEYS.any { key ->
+            (readSettingIntOrNull(cr, key) ?: 0) > 0
+        }
+        if (adaptActive) {
+            labels.add("Adapt Sound Samsung")
+        }
+
+        if (labels.isEmpty()) false to "" else true to labels.joinToString(" + ")
+    }.getOrDefault(false to "")
+
+    private fun readSettingIntOrNull(
+        resolver: android.content.ContentResolver,
+        key: String,
+    ): Int? {
+        val fromSystem = runCatching { Settings.System.getInt(resolver, key) }.getOrNull()
+        val fromSecure = runCatching { Settings.Secure.getInt(resolver, key) }.getOrNull()
+        val fromGlobal = runCatching { Settings.Global.getInt(resolver, key) }.getOrNull()
+        val values = listOfNotNull(fromSystem, fromSecure, fromGlobal)
+        if (values.isEmpty()) return null
+        return values.firstOrNull { it > 0 } ?: values.first()
+    }
+
+    companion object {
+        private val ADAPT_SOUND_SETTING_KEYS = arrayOf(
+            "adapt_sound_enabled",
+            "my_sound_enabled",
+            "hearing_revision",
+            "sound_alive_effect",
+        )
+        private val SYSTEM_DSP_SETTING_KEYS = arrayOf(
+            "dolby_atmos_state",
+            "dolby_atmos_mode",
+            "adapt_sound_enabled",
+            "my_sound_enabled",
+            "hearing_revision",
+            "sound_alive_effect",
         )
     }
 
@@ -351,6 +517,9 @@ class AuraBridge(
             put("roomEq", org.json.JSONArray().apply {
                 com.example.data.AuraSettings.sanitizeRoomEqBands(s.roomEqBandsDb).forEach { put(it.toDouble()) }
             })
+            put("sysDspCompat", s.systemDspCompat)
+            put("systemDspConflict", device.systemDspConflict)
+            put("systemDspLabel", device.systemDspLabel)
             put("liveHeadTrack", s.liveHeadTrackingEnabled)
             put("respiration", s.sceneRespiration.index)
             put("neuralBassDepth", s.neuralBassDepth.toDouble())

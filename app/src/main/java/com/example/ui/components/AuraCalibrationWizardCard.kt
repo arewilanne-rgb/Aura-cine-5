@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.AuraCalMode
@@ -128,9 +129,9 @@ private enum class AutoRunStage {
 }
 
 /**
- * Real hardware-backed Auto-Calibration Card (Camera2 + Microphone FFT Deconvolution + 5-Band Room Auto-EQ + Adaptive HRTF).
+ * Real hardware-backed Auto-Calibration Card (Camera2 + Microphone FFT Deconvolution + 9-Band Room Auto-EQ + Adaptive HRTF).
  * Features a single smart button auto-adapted to the active output (built-in speakers vs headphones),
- * displays Before -> After measured results with one-tap Restore, 5-band Room Auto-EQ A/B toggle,
+ * displays Before -> After measured results with one-tap Restore, 9-band Room Auto-EQ A/B toggle (with legacy 5-band fallback),
  * discrete Live Head Tracking switch, and a collapsible manual drawer.
  */
 @Composable
@@ -970,7 +971,8 @@ fun AuraCalibrationWizardCard(
                 }
             }
 
-            // 5-Band Room Auto-EQ Curve + Instant A/B Switch (shown whenever measured bands are non-zero)
+            // 9-Band (or legacy 5-Band) Room Auto-EQ Curve + Instant A/B Switch (shown whenever measured bands are non-zero)
+            val isLegacy5Band = settings.roomEqBandsDb.size == 5
             val hasMeasuredRoomEq = settings.roomEqBandsDb.any { abs(it) > 0.05f }
             if (hasMeasuredRoomEq && !isRunningAuto) {
                 Surface(
@@ -999,17 +1001,22 @@ fun AuraCalibrationWizardCard(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = stringResource(R.string.room_eq_title),
+                                    text = stringResource(
+                                        if (isLegacy5Band) R.string.room_eq_title_legacy else R.string.room_eq_title
+                                    ),
                                     style = typography.labelLarge,
                                     color = colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (detectedOutput.isHeadphonesOrExternal) {
-                                        stringResource(R.string.room_eq_status_headphones)
-                                    } else {
-                                        stringResource(R.string.room_eq_subtitle)
+                                    text = when {
+                                        detectedOutput.isHeadphonesOrExternal ->
+                                            stringResource(R.string.room_eq_status_headphones)
+                                        isLegacy5Band ->
+                                            stringResource(R.string.room_eq_subtitle_legacy)
+                                        else ->
+                                            stringResource(R.string.room_eq_subtitle)
                                     },
                                     style = typography.labelSmall,
                                     color = colorScheme.onSurfaceVariant,
@@ -1029,7 +1036,7 @@ fun AuraCalibrationWizardCard(
                             active = settings.roomEqEnabled && !detectedOutput.isHeadphonesOrExternal,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(68.dp)
+                                .height(if (isLegacy5Band) 68.dp else 76.dp)
                         )
                     }
                 }
@@ -1413,7 +1420,16 @@ private fun RoomEqMiniCurve(
     val colorScheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val safeBands = remember(bandsDb) { AuraSettings.sanitizeRoomEqBands(bandsDb) }
-    val labels = remember { listOf("140", "320", "750", "1,8k", "4,2k") }
+    val count = safeBands.size
+    val isNineBand = count == 9
+    val maxAbsDb = if (isNineBand) 4.0f else 3.5f
+    val labels = remember(isNineBand) {
+        if (isNineBand) {
+            listOf("125", "220", "400", "720", "1.3k", "2.3k", "4k", "6.8k", "10.5k")
+        } else {
+            listOf("140", "320", "750", "1.8k", "4.2k")
+        }
+    }
     val curveColor = if (active) colorScheme.secondary else colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     val zeroLineColor = colorScheme.outlineVariant
     val dotFill = if (active) colorScheme.primary else colorScheme.outline
@@ -1429,12 +1445,13 @@ private fun RoomEqMiniCurve(
         ) {
             val w = size.width
             val h = size.height
-            if (w <= 4f || h <= 4f) return@Canvas
-            val padX = w * 0.08f
+            if (w <= 4f || h <= 4f || count <= 1) return@Canvas
+            val padX = if (isNineBand) w * 0.045f else w * 0.08f
             val padY = 6f
             val usableW = w - 2f * padX
             val midY = h * 0.5f
             val halfSpanY = (h * 0.5f - padY).coerceAtLeast(4f)
+            val denom = (count - 1).toFloat()
 
             // 0 dB center reference line
             drawLine(
@@ -1445,17 +1462,17 @@ private fun RoomEqMiniCurve(
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
             )
 
-            val pts = List(5) { idx ->
-                val x = padX + usableW * (idx / 4f)
-                val db = safeBands[idx].coerceIn(-3.5f, 3.5f)
-                val y = midY - (db / 3.5f) * halfSpanY
+            val pts = List(count) { idx ->
+                val x = padX + usableW * (idx / denom)
+                val db = safeBands[idx].coerceIn(-maxAbsDb, maxAbsDb)
+                val y = midY - (db / maxAbsDb) * halfSpanY
                 Offset(x, y)
             }
 
-            // Smooth cubic curve across the 5 bands
+            // Smooth cubic curve across all bands
             val path = Path().apply {
                 moveTo(pts[0].x, pts[0].y)
-                for (i in 0 until 4) {
+                for (i in 0 until count - 1) {
                     val p0 = pts[i]
                     val p1 = pts[i + 1]
                     val midX = (p0.x + p1.x) * 0.5f
@@ -1465,37 +1482,59 @@ private fun RoomEqMiniCurve(
             drawPath(
                 path = path,
                 color = curveColor,
-                style = Stroke(width = 3f, cap = StrokeCap.Round)
+                style = Stroke(width = if (isNineBand) 2.6f else 3f, cap = StrokeCap.Round)
             )
 
             // Vertical stems & band nodes
+            val dotRadius = if (isNineBand) 3.8f else 4.5f
             pts.forEach { p ->
                 drawLine(
                     color = curveColor.copy(alpha = 0.35f),
                     start = Offset(p.x, midY),
                     end = p,
-                    strokeWidth = 1.8f
+                    strokeWidth = 1.6f
                 )
-                drawCircle(color = dotFill, radius = 4.5f, center = p)
+                drawCircle(color = dotFill, radius = dotRadius, center = p)
             }
+        }
+        val dbTextStyle = if (isNineBand) {
+            typography.labelSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+            )
+        } else {
+            typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
+        }
+        val freqTextStyle = if (isNineBand) {
+            typography.labelSmall.copy(
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+            )
+        } else {
+            typography.labelSmall
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            for (i in 0 until 5) {
+            for (i in 0 until count) {
                 val db = safeBands[i]
                 val dbStr = String.format(Locale.FRANCE, "%+.1f", db)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = dbStr,
-                        style = typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = if (active) colorScheme.secondary else colorScheme.onSurfaceVariant
+                        style = dbTextStyle,
+                        color = if (active) colorScheme.secondary else colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                     Text(
                         text = labels[i],
-                        style = typography.labelSmall,
-                        color = colorScheme.onSurfaceVariant
+                        style = freqTextStyle,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }

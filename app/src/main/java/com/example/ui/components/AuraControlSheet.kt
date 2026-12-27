@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -155,6 +156,7 @@ fun AuraControlSheet(
     onPauseVideos: () -> Unit,
     onExportTelemetryCsv: () -> Unit,
     onResetDefaults: () -> Unit,
+    onToggleSystemDspCompat: (Boolean) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colorScheme = MaterialTheme.colorScheme
@@ -236,6 +238,10 @@ fun AuraControlSheet(
                             if (isDualBandXtc && settings.enabled) {
                                 append(" · ")
                                 append(stringResource(R.string.xtc_dual_band_short))
+                            }
+                            if (settings.systemDspCompat && !telemetry.isExternalOutput) {
+                                append(" · ")
+                                append(stringResource(R.string.system_dsp_compat_badge))
                             }
                         }
                         Text(
@@ -406,6 +412,80 @@ fun AuraControlSheet(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(stringResource(R.string.pause_videos))
+                        }
+                    }
+                }
+            }
+
+            // Discreet warning banner shown ONLY when a conflicting system DSP (Dolby Atmos / Adapt Sound / Spatializer) is active on built-in speakers
+            AnimatedVisibility(visible = telemetry.systemDspConflict && !telemetry.isExternalOutput) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = colorScheme.errorContainer.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.40f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("system_dsp_conflict_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = null,
+                                tint = colorScheme.error,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(18.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.system_dsp_conflict_title,
+                                        telemetry.systemDspLabel
+                                    ),
+                                    style = typography.labelLarge,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = stringResource(R.string.system_dsp_conflict_body),
+                                    style = typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = stringResource(R.string.system_dsp_compat_label),
+                                style = typography.labelLarge,
+                                color = colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = settings.systemDspCompat,
+                                onCheckedChange = onToggleSystemDspCompat,
+                                modifier = Modifier.testTag("system_dsp_compat_banner_switch")
+                            )
                         }
                     }
                 }
@@ -611,6 +691,59 @@ fun AuraControlSheet(
                 onCalibrationRunningChanged = onCalibrationRunningChanged,
                 onSaveCalibration = onSaveCalibration,
             )
+
+            // Subtle manual toggle for Mode Compatible Dolby (Samsung Dolby Atmos / Adapt Sound / Android Spatializer)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (settings.systemDspCompat && !telemetry.isExternalOutput) {
+                    colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                } else {
+                    colorScheme.surface.copy(alpha = 0.70f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (settings.systemDspCompat && !telemetry.isExternalOutput) {
+                        colorScheme.secondary.copy(alpha = 0.55f)
+                    } else {
+                        colorScheme.outlineVariant
+                    }
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.system_dsp_compat_label),
+                            style = typography.labelLarge,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(R.string.system_dsp_compat_subtitle),
+                            style = typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.systemDspCompat,
+                        onCheckedChange = onToggleSystemDspCompat,
+                        modifier = Modifier.testTag("system_dsp_compat_switch")
+                    )
+                }
+            }
 
             // 7. Collapsible Drawer 1 — Réglages fins & Scène
             val sceneSummary = buildString {
