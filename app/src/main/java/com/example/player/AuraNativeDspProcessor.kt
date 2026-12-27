@@ -677,7 +677,7 @@ class AuraNativeDspProcessor(
         f.deviceProfile = devProfile
         f.voiceNorm = cfg.voice.toDouble().coerceIn(0.0, 1.0)
         f.fmContour = fmContourNative
-        f.voiceChestSpanDb = VocalPlane.chestSpanDb(f.voiceNorm, isV66)
+        f.voiceChestSpanDb = VocalPlane.chestSpanDb(f.voiceNorm, DspTuning.L3_ModeIsolation.forMode(cfg.calMode))
         f.vBassDelta = cfg.calVoiceBody.toDouble().coerceIn(0.50, 1.80) - 1.0
         f.xtcTapF = xtcTapF
         f.xtcTapFL = xtcTapFL

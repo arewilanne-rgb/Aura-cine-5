@@ -31,7 +31,7 @@ class Limiter : DspStage {
     private var configuredProfile: DeviceProfileSpec? = null
 
     // SmartAmp < 68 Hz volume-coupled dynamic excursion guard (Tab S8 Ultra NEXT/CUSTOM speakers only)
-    private var s8uSubLpA = 0.00886
+    private var s8uSubLpA = 0.00704
     private var s8uSubLpL = 0.0
     private var s8uSubLpR = 0.0
     private var s8uSubEnv = 0.0
@@ -262,7 +262,7 @@ class Limiter : DspStage {
         doseUpAlpha = 1.0 - exp(-1.0 / (sampleRateHz * l7.DOSE_TAU_UP_S))
         doseDownAlpha = 1.0 - exp(-1.0 / (sampleRateHz * l7.DOSE_TAU_DOWN_S))
         excLpA = 1.0 - exp(-2.0 * PI * l7.EXC_GUARD_LP_HZ / sampleRateHz)
-        s8uSubLpA = 1.0 - exp(-2.0 * PI * 68.0 / sampleRateHz)
+        s8uSubLpA = 1.0 - exp(-2.0 * PI * 54.0 / sampleRateHz)
         excAtk = 1.0 - exp(-1.0 / (sampleRateHz * 0.008))
         excRel = 1.0 - exp(-1.0 / (sampleRateHz * 0.095))
         val l5 = DspTuning.L5_SideAndSpatial
@@ -592,7 +592,7 @@ class Limiter : DspStage {
                 s8uSubLpR += s8uSubLpA * (sR - s8uSubLpR)
                 val s8uSubA = max(abs(s8uSubLpL), abs(s8uSubLpR))
                 s8uSubEnv += (if (s8uSubA > s8uSubEnv) excAtk else excRel) * (s8uSubA - s8uSubEnv)
-                val s8uSubCut = 0.55 * frame.smartAmpVolDrive * smoothStep(0.055, 0.165, s8uSubEnv)
+                val s8uSubCut = 0.34 * frame.smartAmpVolDrive * smoothStep(0.11, 0.28, s8uSubEnv)
                 if (s8uSubCut > 1e-4) {
                     sL -= s8uSubCut * s8uSubLpL
                     sR -= s8uSubCut * s8uSubLpR
