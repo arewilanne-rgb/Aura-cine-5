@@ -1819,7 +1819,7 @@ pico.instantiate_detection_memory = function(size)
     var value = tuneEnvOverride !== null ? tuneEnvOverride : (dolbyEnv ? userTune.env : 0);
     value = Number.isFinite(value) ? Math.max(0, Math.min(7, value)) : 0;
     if (tuneEnvOverride === null && (calState.mode === "next" || calState.mode === "custom")) {
-      value = Math.min(2.2, value * 0.35);
+      value = 0;
     }
     return on && s.landscape && !s.external && s.space === "dolby" ? value : 0;
   }

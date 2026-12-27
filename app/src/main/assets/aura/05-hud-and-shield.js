@@ -484,7 +484,7 @@
         var isLandNow = s.landscape !== false;
         var isNextOrCustomLight = calState.mode === "next" || calState.mode === "custom";
         var rawBassGain = 1.45 * Math.max(0, Math.min(1, s.bass || 0)) + (on ? currentLook().bass : 0);
-        var postBassScale = (immersionNode && !s.external && rawBassGain > 0) ? (isNextOrCustomLight ? 0.25 : (calState.mode === "current" ? 0.45 : 0.55)) : 1.0;
+        var postBassScale = (immersionNode && !s.external && rawBassGain > 0) ? (isNextOrCustomLight ? 0.0 : (calState.mode === "current" ? 0.45 : 0.55)) : 1.0;
         var appliedBassDb = rawBassGain * postBassScale;
         var spkHalfVal = isFinite(+s.spkHalf) && +s.spkHalf > 0.05 ? Math.max(0.10, Math.min(0.22, +s.spkHalf)) : 0;
         var impAtkMs = isFinite(+s.impactAttackMs) ? Math.max(3.0, Math.min(10.0, +s.impactAttackMs)) : 6.0;
@@ -558,7 +558,7 @@
         glide(ac, dry.gain, wetActive ? 0 : 1);
         speech.set(speechAmtNow);
         // Évite le double plateau aigu +4 dB sur les côtés par-dessus l'élargissement HF déjà intégré au worklet.
-        wide.set(s.landscape && !s.external ? imm * (immersionNode ? 0.25 : 1) : 0, s.external ? Math.pow(10, 4 * imm / 20) : 1);
+        wide.set(s.landscape && !s.external ? imm * (immersionNode ? (isNextOrCustomLight ? 0 : 0.25) : 1) : 0, s.external ? Math.pow(10, 4 * imm / 20) : 1);
         wide.envelop(envDbNow);
         wide.rearCue(null);   // 19.8 : la couleur « derrière » est posée dans le worklet, hors des impacts
         glide(ac, rumble.frequency, s.external ? 12 : (immersionNode ? 42 : 62));
