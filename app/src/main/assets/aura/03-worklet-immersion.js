@@ -136,10 +136,10 @@ this.kwS=new Float64Array(32);}
 // Banc biquad dédié 4 haut-parleurs Samsung Galaxy Tab S8 Ultra (0-5: L/R+Side TUNING.s8uEq; 6-9: Mid focus 126/255 Hz + projection hors-axe 90° 2,65/8,2 kHz)
 this.s8uC=new Float64Array(50);this.s8uSL=new Float64Array(40);this.s8uSR=new Float64Array(24);
 {const eq=T.s8uEq,mkPk=(idx,fc,q,db)=>{const w=2*Math.PI*Math.min(fc,fs*.44)/fs,cs=Math.cos(w),A=Math.pow(10,db/40),al=Math.sin(w)/(2*q),a0=1+al/A,o=idx*5;this.s8uC[o]=(1+al*A)/a0;this.s8uC[o+1]=-2*cs/a0;this.s8uC[o+2]=(1-al*A)/a0;this.s8uC[o+3]=-2*cs/a0;this.s8uC[o+4]=(1-al/A)/a0;};
-const wHp=2*Math.PI*Math.min(eq.hpHz,fs*.44)/fs,cHp=Math.cos(wHp),aHp=Math.sin(wHp)/(2*.7071067811865476),a0Hp=1+aHp;
+const wHp=2*Math.PI*Math.min(48,fs*.44)/fs,cHp=Math.cos(wHp),aHp=Math.sin(wHp)/(2*.7071067811865476),a0Hp=1+aHp;
 this.s8uC[0]=(1+cHp)/(2*a0Hp);this.s8uC[1]=-(1+cHp)/a0Hp;this.s8uC[2]=this.s8uC[0];this.s8uC[3]=-2*cHp/a0Hp;this.s8uC[4]=(1-aHp)/a0Hp;
 mkPk(1,eq.lowHz,eq.lowQ,eq.lowDb);mkPk(2,eq.midHz,eq.midQ,eq.midDb);mkPk(3,eq.sideCut1Hz,eq.sideCut1Q,eq.sideCut1Db);mkPk(4,eq.sideCut2Hz,eq.sideCut2Q,eq.sideCut2Db);mkPk(5,eq.airHz,eq.airQ,eq.airDb);
-mkPk(6,118,1.35,-1.65);mkPk(7,420,1.00,.85);mkPk(8,2550,.95,1.55);mkPk(9,7200,.72,2.25);}
+mkPk(6,122,1.50,-1.75);mkPk(7,420,1.00,.85);mkPk(8,4100,.82,2.00);mkPk(9,6800,.78,1.50);}
 // États groupés Tab S8 Ultra & respiration non-voisée (sous-objet monomorphe pour rester sous le seuil V8 Fast Properties <= 1020)
 this._s8u={subLpL:0,subLpR:0,subEnv:0,subLpA:pHz(54),loSideLp:0,loSideLpA:pHz(118),breathSm:0,aBrAtk:0,aBrRel:0,wBassWide:null,s8uFlushed:true,roomEqFlushed:true};
 // 63 biquads Float64 propres (0-41 historiques inchangés + 42-53 V5 + 54-59 Boost+ + 60-61 Neural v2 Clean-Bass + 62 accBass H2/H3 isolés calMode>=2) :
@@ -1599,7 +1599,7 @@ const arcCrescMul=1+.07*nx*this.arcCrescendo*climaxGuard*sideHeadroom*arcAbHeadr
 const ambDlgHold=isNextOrCust?Math.min(1,Math.max(dlgAny,this.ss(.03,.18,this.stemVoice*(1-this.singScore)))):dlgAny;
 const sideAmbOpen=(1+sideHeadroom*actD*immC*(((isNext&&!this.heritage)?.54:.78)*d20Free+sfWOpen+cPlane*(P.sideAmbOpenBase+.34*emoU+.24*depthCue+.20*shotW+.34*scMus+.16*wFan+.16*wCon+(isNext?.34*this.stemAmb*(1-.35*this.tailDampingSmooth)*(1-.92*ambDlgHold)*(1-.60*calmBed):0))*(1-.26*calmBed)+.24*emoU*this.ss(.06,.35,swPos)*(1-.32*calmBed)))*arcCrescMul*(isNextOrCust?(1+T.neural4Stem.musicWidthFreeBoost*this.nsMusicPure*(1-.85*d20Free)*(1-this.ss(-19,-13,totDb))*(1-this.ss(.32,.62,this.cDiffUp))*(1-.85*dlgAny)*sideHeadroom*arcAbHeadroom):1);
 const sideLatBase=sideHeadroom*actD*cPlane*immC*(P.sideLatBase+.26*wAct+.28*latCue+.34*scAct+.20*scMus)*(1-(isNext?.12:0)*dlgAny)*(1-.22*calmBed);
-const pinnaRearCut=nx*actD*Math.min(1.35,cPlane)*immC*.24,frontNearBoost=nx*actD*sigFloorGate*(isNext&&!this.heritage?.24*(1-.65*this.cHarshCut)*(1-.75*this._s8u.breathSm):.14)*Math.max((isNext&&!this.heritage&&spk>.5)?this._dlgSpkFloor:dlgAny,.45*this.singScore)*singCenterEase*densePresEase*Math.min(1.35,vScale);
+const pinnaRearCut=nx*actD*Math.min(1.35,cPlane)*immC*((isNext&&!this.heritage&&spk>.5)?.14:.24),frontNearBoost=nx*actD*sigFloorGate*(isNext&&!this.heritage?.24*(1-.65*this.cHarshCut)*(1-.75*this._s8u.breathSm):.14)*Math.max((isNext&&!this.heritage&&spk>.5)?this._dlgSpkFloor:dlgAny,.45*this.singScore)*singCenterEase*densePresEase*Math.min(1.35,vScale);
 const elevUpGain=(isNext?((!this.heritage&&spk>.5)?(.10+.12*musOpenDlgW):.24):.20)*domeAmt,elevDipCut=(isNext?.13:.10)*domeAmt;
 const ambWarmLeak=P.ambWarmLeakBase/Math.max(1,1+.55*vBassBoost);
 const kVocLo=this.kVocLo,calmPanCut=1,calmCenterBgCut=0;
@@ -1608,7 +1608,7 @@ const hrtfConchaGain=hpActive*(this.hrtfProfile===1?.22:this.hrtfProfile===2?.28
 const hrtfPinnaNotch=hpActive*immC*(this.hrtfProfile===1?.30:this.hrtfProfile===2?.36:.22);
 const useDlgPrio=isNext&&this.dialoguePriority;
 const gcMax=isNext?((this.softVocLiftDb>.3&&totDb<-17?Math.min(2.85,P.gcMaxBase+.30):P.gcMaxBase)+(this.heritage?0:.85*vBassBoost)+.35*h[45]*(1-this.ss(-18,-8,totDb))*sigFloorGate):((vBassBoost>0||sfVocPresAdd>1e-4)?2.45:P.gcMaxBase);
-const gpMin=P.gpMin,gaMin=P.gaMin,gSidePLk=isNext?(.22+.44*bgMaskNeed):T.spatial.gSidePDlgLock,gSideALk=isNext?(.24+.46*bgMaskNeed):T.spatial.gSideADlgLock,tailLateCut=T.spatial.tailLateCut;
+const gpMin=P.gpMin,gaMin=P.gaMin,gSidePLk=isNext?((!this.heritage&&spk>.5)?(.08+.18*bgMaskNeed):(.22+.44*bgMaskNeed)):T.spatial.gSidePDlgLock,gSideALk=isNext?((!this.heritage&&spk>.5)?(.10+.20*bgMaskNeed):(.24+.46*bgMaskNeed)):T.spatial.gSideADlgLock,tailLateCut=T.spatial.tailLateCut;
 const nsBB=this.nsBinBand,nsBV=this.nsBandV,nsBX=this.nsBandX,nsBM=this.nsBandM,nsBA=this.nsBandA;
 const nsBLo=this.nsBandLo,nsBHi=this.nsBandHi,nsWLo=this.nsBandWLo,nsWHi=this.nsBandWHi,wBassLp=this.wBassLp;
 const nsBinV=this.nsBinV,nsBinX=this.nsBinX,nsBinM=this.nsBinM,nsBinA=this.nsBinA;
@@ -1762,10 +1762,11 @@ const gRemMid=(pf*gp+af*gMidA)*mD20Trim*mVocRec*offPanLift*irmBleedCut*irmSfxCen
 const vSideLk=isNext?vBinLock*(.06+.76*vocMaskK):vBinLock;
 const gSideP=1+(sideLatBase+.28*actD*cPlane*immC*spRk)*(1-gSidePLk*vSideLk);
 const gSideA=1+(sideAmbOpen-1)*(1-gSideALk*vSideLk);
-const sBarkKeep=isNext?(1-.16*bDkAmb*vocMaskK):1;
-const aBarkKeep=isNext?(1-.18*bDkAmb*vocMaskK):1;
+const sBarkKeep=isNext?(1-(!this.heritage&&spk>.5?.04:.16)*bDkAmb*vocMaskK):1;
+const aBarkKeep=isNext?(1-(!this.heritage&&spk>.5?.05:.18)*bDkAmb*vocMaskK):1;
 const lowMidDeCong=isNext?(1-.08*dlgAny*wLowMid[k]):1;
-let gRemSide=(pf*gp*sBarkKeep*gSideP+af*ga*aBarkKeep*gSideA)*lowMidDeCong*(1+(respSideMul-1)*(1-.52*vSideLk))*offPanLift*irmSideBleedCut*(1+(this.heritage?.44:.28)*irmX+(this.heritage?.38:.16)*irmM)*bassSideMul;
+const dlgSideKeep=(isNext&&!this.heritage&&spk>.5)?(1+sideHeadroom*actD*immC*dlgAny*(.64-.38*vocMaskK)*(1-.70*spK*vocMaskK)*(1-.85*calmBed)):1;
+let gRemSide=(pf*gp*sBarkKeep*gSideP+af*ga*aBarkKeep*gSideA)*dlgSideKeep*lowMidDeCong*(1+(respSideMul-1)*(1-.52*vSideLk))*offPanLift*irmSideBleedCut*(1+(this.heritage?.44:.28)*irmX+(this.heritage?.38:.16)*irmM)*bassSideMul;
 if(isNext&&this.tailDamping>0&&gRemSide>1){
 const keep=1-(1-1/gRemSide)*tailLateCut*this.tailDamping*af*(1-spK);
 gRemSide*=keep;
@@ -2164,7 +2165,7 @@ const cbNonVocHarm=this.bq(62,cbH2Raw+cbH3Raw);
 const cbNonVocPurity=(1-this.ss(.10,.30,this.stemVoice))*this.ss(.18,.52,Math.max(this.stemMusic,this.stemSfx));
 const cbSteadyQuietEase=this.heritage?((1-.68*(1-this.ss(-26.0,-14.0,this.totDb||-40))*(1-this.ss(.14,.38,Math.max(this.bAtt,this.tdA,this.cinemaPunchEnv))))/(1+.32*Math.max(0,this.sfMacroGainDb||0))):1;
 const cbHarmBoost=(this.heritage?.66:.52)*(.55+.45*cbNonVocPurity)*harmBackoff*(1+.32*this._fmContour)*cbSteadyQuietEase;
-const cbFundExtra=(this.heritage?.20:.07)*cbNonVocPurity*cbFund*cbSteadyQuietEase;
+const cbFundExtra=(this.heritage?.20:.12)*cbNonVocPurity*cbFund*cbSteadyQuietEase;
 neuralCleanBassSig=cbGain*((T.neural4Stem.cleanBassFundGain*cbFund+cbFundExtra)+T.neural4Stem.cleanBassH2Gain*harmClean+cbHarmBoost*cbNonVocHarm);
 }else{this.bq(62,0);}
 }
@@ -2180,10 +2181,10 @@ if(this.heritage){
  this.hRelSm+=(hRelTgt>this.hRelSm?this.aSubLullRel:this.aSubLullAtk)*(hRelTgt-this.hRelSm);
 }else{this.hRelSm=1;}
 const subAdd=this.hRelSm*this.fastTanh((spkMix*subAddSpk+hpMix*subAddHp)/subCeil)*subCeil;
-const loArt=isNextP?(this.heritage?(1+barSubKeep*(.36+.80*this.wAct)*bGate*this.bAtt):(1+barSubKeep*(.10+.24*this.wAct)*bGate*bAttTight)):(1+(.26+.82*this.wAct)*bGate*this.bAtt);
+const loArt=isNextP?(this.heritage?(1+barSubKeep*(.36+.80*this.wAct)*bGate*this.bAtt):(1+barSubKeep*(.16+.32*this.wAct)*bGate*bAttTight)):(1+(.26+.82*this.wAct)*bGate*this.bAtt);
 const loCeil=(spkMix*(spkNextP?((isNextP&&!this.heritage)?.79:P.loCeilSpk):.80)+hpMix*P.loCeilHp)+((isNextP&&!this.heritage)?.28:.34)*bImpact;
 const spkRumbleConeTrim=spkNextP?(1-(this.heritage?.34:.45)*rumbleW)*(1-.22*imdGuard):1;
-const gTdLo=(isNextP&&!this.heritage)?(1+.32*(gTd-1)):gTd;
+const gTdLo=(isNextP&&!this.heritage)?(1+.48*(gTd-1)):gTd;
 const dirLoL=(spkMix*spkLoL*spkRumbleConeTrim+hpMix*lowL0)*loArt*gTdLo+vocLowChestSig;
 const dirLoR=(spkMix*spkLoR*spkRumbleConeTrim+hpMix*lowR0)*loArt*gTdLo+vocLowChestSig;
 const gTdSub=(isNextP&&!this.heritage)?(1+.18*(gTd-1)):gTd;
