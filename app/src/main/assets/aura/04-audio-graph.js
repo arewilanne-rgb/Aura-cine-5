@@ -670,8 +670,13 @@
       if (!G) return 0;
       var g = Math.max(0, atLog(ISO_F, G, f));
       if (spk && isNextTone) {
-        g *= f < 1000 ? (0.90 * ramp(f, 80, 130)) : 0.72;
-        return Math.min(g, f < 1000 ? 9.0 : 4.8);
+        if (f < 1000) {
+          g *= 0.90 * ramp(f, 80, 130);
+          return Math.min(g, 9.0);
+        }
+        var uVol = Math.min(1, Math.max(0, -volDb - 6) / 24);
+        g = g * 0.78 + uVol * (0.65 * bellAt(f, 3400, 0.95) + 0.95 * ramp(f, 4500, 10500));
+        return Math.min(g, 5.2);
       }
       g *= f < 1000 ? (spk ? 0.8 * ramp(f, 90, 150) : 0.7 * ramp(f, 30, 45)) : (spk ? 0.58 : 0.75);
       return Math.min(g, f < 1000 ? (spk ? 8 : 10) : (spk ? 3.5 : 4.8));

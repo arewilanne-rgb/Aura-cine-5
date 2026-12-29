@@ -2483,6 +2483,160 @@ test("42. Neural Engine v2 forwards remix controls, lifts clean tablet bass with
   }
 });
 
+// 43. Percussion body/snap (>280 Hz, no <160 Hz), low/moderate volume presence/air balance, baritone guard & V8 property budget
+test("43. No-<160 Hz percussion triggers body/snap, low/mod volume stays open, baritone stays centered/clean, and this.<prop> <= 1020", () => {
+  const workletSrc = moduleSources[2];
+
+  // 43a: True no-<160 Hz percussion over a steady 500 Hz bed with lateral snap
+  const nPerc = Math.floor(FS * 1.4);
+  const pL = new Float32Array(nPerc), pR = new Float32Array(nPerc);
+  const hitTimes = [0.35, 0.70, 1.05];
+  let seed = 1337, hpPrev = 0, hpOut = 0;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed / 0xffffffff) * 2 - 1; };
+  for (let i = 0; i < nPerc; i++) {
+    const t = i / FS;
+    const rawN = rnd();
+    hpOut = 0.80 * (hpOut + rawN - hpPrev);
+    hpPrev = rawN;
+    let m = 0.025 * Math.sin(2 * Math.PI * 380 * t) + 0.020 * Math.sin(2 * Math.PI * 760 * t);
+    let s = 0.032 * Math.sin(2 * Math.PI * 480 * t + 0.7) + 0.024 * Math.sin(2 * Math.PI * 960 * t - 0.5);
+    for (const ht of hitTimes) {
+      const dt = t - ht;
+      if (dt >= 0 && dt < 0.09) {
+        const envB = Math.exp(-dt / 0.028);
+        const envC = Math.exp(-dt / 0.011);
+        const shell = 0.24 * envB * Math.sin(2 * Math.PI * 320 * dt);
+        const wire = 0.24 * envC * hpOut;
+        m += shell + wire;
+        s += 0.14 * envC * hpOut;
+      }
+    }
+    pL[i] = m + s;
+    pR[i] = m - s;
+  }
+
+  const runPerc = (mode) => {
+    const Cls = loadWorkletClass();
+    const p = new Cls();
+    p.port.onmessage({ data: { cal: { mode }, abMatch: false, s8uCal: true, landscape: true } });
+    const params = {
+      immersion: new Float32Array([0.75]), voice: new Float32Array([0.6]), bloom: new Float32Array([0.6]),
+      reflections: new Float32Array([0.14]), subBody: new Float32Array([0.24]),
+      speakerMode: new Float32Array([1]), dolby20: new Float32Array([0]), volNorm: new Float32Array([0.50]), lookMode: new Float32Array([0]),
+    };
+    const oL = new Float32Array(128), oR = new Float32Array(128);
+    let maxPAtt = 0, maxPAttL = 0, maxPBodyEnv = 0, maxPSnapEnvL = 0;
+    for (let off = 0; off + 128 <= nPerc; off += 128) {
+      p.process([[pL.subarray(off, off + 128), pR.subarray(off, off + 128)]], [[oL, oR]], params);
+      if (p.pAtt > maxPAtt) maxPAtt = p.pAtt;
+      if (p.pAttL > maxPAttL) maxPAttL = p.pAttL;
+      if (p._perc.pBodyEnv > maxPBodyEnv) maxPBodyEnv = p._perc.pBodyEnv;
+      if (p._perc.pSnapEnvL > maxPSnapEnvL) maxPSnapEnvL = p._perc.pSnapEnvL;
+    }
+    return { maxPAtt, maxPAttL, maxPBodyEnv, maxPSnapEnvL, perc: p._perc };
+  };
+
+  const pNext = runPerc("next");
+  const pV66 = runPerc("v66");
+  assert.ok(pNext.maxPAtt > 0.35, `Expected pAtt > 0.35 on >280 Hz no-kick percussion, got ${pNext.maxPAtt.toFixed(3)}`);
+  assert.ok(pNext.maxPAttL > 0.30, `Expected pAttL > 0.30 on lateral >280 Hz percussion, got ${pNext.maxPAttL.toFixed(3)}`);
+  assert.ok(pNext.maxPBodyEnv > 0.20, `Expected _perc.pBodyEnv > 0.20 on >280 Hz percussion, got ${pNext.maxPBodyEnv.toFixed(3)}`);
+  assert.ok(pNext.maxPSnapEnvL > 0.20, `Expected _perc.pSnapEnvL > 0.20 on >280 Hz percussion, got ${pNext.maxPSnapEnvL.toFixed(3)}`);
+  assert.strictEqual(pV66.maxPBodyEnv, 0, "v66 must keep _perc.pBodyEnv === 0");
+  assert.strictEqual(pV66.maxPSnapEnvL, 0, "v66 must keep _perc.pSnapEnvL === 0");
+  assert.strictEqual(pV66.perc.hSlowEnv, 0, "v66 must keep _perc.hSlowEnv === 0");
+  assert.strictEqual(pV66.perc.sSlowEnv, 0, "v66 must keep _perc.sSlowEnv === 0");
+  assert.strictEqual(pV66.perc.fmVolBright, 0, "v66 must keep _perc.fmVolBright === 0");
+
+  // 43b: Low (0.32) & moderate (0.50) vs high (0.88) dynamic music presence/air balance & TP <= -1.0 dBTP
+  const nMus = Math.floor(FS * 1.6), stMus = Math.floor(FS * 0.45);
+  const mL = new Float32Array(nMus), mR = new Float32Array(nMus);
+  for (let i = 0; i < nMus; i++) {
+    const t = i / FS;
+    const kickEnv = Math.exp(-((t % 0.45)) / 0.05);
+    const hatEnv = Math.exp(-(((t + 0.225) % 0.225)) / 0.018);
+    const bedL = 0.05 * Math.sin(2 * Math.PI * 130 * t) + 0.04 * Math.sin(2 * Math.PI * 2500 * t) + 0.03 * Math.sin(2 * Math.PI * 8500 * t);
+    const bedR = 0.05 * Math.sin(2 * Math.PI * 130 * t) + 0.038 * Math.sin(2 * Math.PI * 2500 * t + 0.3) + 0.032 * Math.sin(2 * Math.PI * 8500 * t - 0.3);
+    const kick = 0.20 * kickEnv * Math.sin(2 * Math.PI * 85 * (t % 0.45));
+    const hat = 0.09 * hatEnv * Math.sin(2 * Math.PI * 9200 * t);
+    mL[i] = bedL + kick + hat;
+    mR[i] = bedR + kick - 0.5 * hat;
+  }
+  const toneRmsDb = (bufL, bufR, hz) => {
+    let reL = 0, imL = 0, reR = 0, imR = 0;
+    const cnt = nMus - stMus;
+    for (let i = stMus; i < nMus; i++) {
+      const a = (2 * Math.PI * hz * i) / FS, c = Math.cos(a), s = Math.sin(a);
+      reL += bufL[i] * c; imL += bufL[i] * s;
+      reR += bufR[i] * c; imR += bufR[i] * s;
+    }
+    return 20 * Math.log10((Math.hypot(reL, imL) + Math.hypot(reR, imR)) / cnt + 1e-12);
+  };
+  const runVol = (volNorm) => {
+    const Cls = loadWorkletClass();
+    const p = new Cls();
+    p.port.onmessage({ data: { cal: { mode: "next" }, abMatch: false, s8uCal: true, landscape: true } });
+    const params = {
+      immersion: new Float32Array([0.75]), voice: new Float32Array([0.6]), bloom: new Float32Array([0.6]),
+      reflections: new Float32Array([0.14]), subBody: new Float32Array([0.24]),
+      speakerMode: new Float32Array([1]), dolby20: new Float32Array([0]), volNorm: new Float32Array([volNorm]), lookMode: new Float32Array([0]),
+    };
+    const outL = new Float32Array(nMus), outR = new Float32Array(nMus);
+    const oL = new Float32Array(128), oR = new Float32Array(128);
+    let pk = 0;
+    for (let off = 0; off + 128 <= nMus; off += 128) {
+      p.process([[mL.subarray(off, off + 128), mR.subarray(off, off + 128)]], [[oL, oR]], params);
+      outL.set(oL, off); outR.set(oR, off);
+      for (let k = 0; k < 128; k++) {
+        const a = Math.max(Math.abs(oL[k]), Math.abs(oR[k]));
+        if (a > pk) pk = a;
+      }
+    }
+    return { d2500: toneRmsDb(outL, outR, 2500), d8500: toneRmsDb(outL, outR, 8500), pk };
+  };
+  const v32 = runVol(0.32), v50 = runVol(0.50), v88 = runVol(0.88);
+  assert.ok(v32.d2500 >= v88.d2500 + 0.15, `Expected 2.5 kHz presence at volNorm=0.32 (${v32.d2500.toFixed(2)}) >= high (${v88.d2500.toFixed(2)}) + 0.15 dB`);
+  assert.ok(v32.d8500 >= v88.d8500 + 0.15, `Expected 8.5 kHz air at volNorm=0.32 (${v32.d8500.toFixed(2)}) >= high (${v88.d8500.toFixed(2)}) + 0.15 dB`);
+  assert.ok(v50.d2500 >= v88.d2500 + 0.05, `Expected 2.5 kHz presence at volNorm=0.50 (${v50.d2500.toFixed(2)}) >= high (${v88.d2500.toFixed(2)}) + 0.05 dB`);
+  assert.ok(v50.d8500 >= v88.d8500 + 0.05, `Expected 8.5 kHz air at volNorm=0.50 (${v50.d8500.toFixed(2)}) >= high (${v88.d8500.toFixed(2)}) + 0.05 dB`);
+  assert.ok(v32.pk <= 0.892 && v50.pk <= 0.892 && v88.pk <= 0.892, `Expected peak <= 0.892 (-1.0 dBTP), got ${v32.pk.toFixed(3)}/${v50.pk.toFixed(3)}/${v88.pk.toFixed(3)}`);
+
+  // 43c: Centered 118 Hz baritone voice guard + mono symmetry + V8 fast property budget <= 1020
+  const nBar = Math.floor(FS * 2.0);
+  const bMono = new Float32Array(nBar);
+  for (let i = 0; i < nBar; i++) {
+    const t = i / FS;
+    const syll = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(2 * Math.PI * 3.8 * t), 1.6);
+    let sig = 0;
+    for (let h = 1; h <= 14; h++) sig += (1 / Math.pow(h, 0.82)) * Math.sin(2 * Math.PI * 118 * h * t);
+    bMono[i] = 0.07 * syll * sig;
+  }
+  const ClsBar = loadWorkletClass();
+  const pBar = new ClsBar();
+  pBar.port.onmessage({ data: { cal: { mode: "next" }, abMatch: false, s8uCal: true, landscape: true } });
+  const barParams = {
+    immersion: new Float32Array([0.75]), voice: new Float32Array([0.6]), bloom: new Float32Array([0.6]),
+    reflections: new Float32Array([0.14]), subBody: new Float32Array([0.24]),
+    speakerMode: new Float32Array([1]), dolby20: new Float32Array([0]), volNorm: new Float32Array([0.50]), lookMode: new Float32Array([0]),
+  };
+  const boL = new Float32Array(128), boR = new Float32Array(128);
+  let maxBarBodyEnv = 0, maxMonoLeak = 0;
+  for (let off = 0; off + 128 <= nBar; off += 128) {
+    const blk = bMono.subarray(off, off + 128);
+    pBar.process([[blk, blk]], [[boL, boR]], barParams);
+    if (off >= Math.floor(FS * 0.6) && pBar._perc.pBodyEnv > maxBarBodyEnv) maxBarBodyEnv = pBar._perc.pBodyEnv;
+    for (let k = 0; k < 128; k++) {
+      const d = Math.abs(boL[k] - boR[k]);
+      if (d > maxMonoLeak) maxMonoLeak = d;
+    }
+  }
+  assert.ok(maxBarBodyEnv < 0.15, `Expected baritone pBodyEnv < 0.15, got ${maxBarBodyEnv.toFixed(3)}`);
+  assert.ok(maxMonoLeak < 1e-5, `Expected mono baritone L-R symmetry < 1e-5, got ${maxMonoLeak.toExponential(2)}`);
+
+  const ownPropCount = Object.keys(pBar).length;
+  assert.ok(ownPropCount <= 1020, `Expected own V8 properties <= 1020 (V8 fast properties), got ${ownPropCount}`);
+});
+
 console.log(`\nCompleted: ${passed} tests passed.\n`);
 if (process.exitCode && process.exitCode !== 0) {
   process.exit(process.exitCode);

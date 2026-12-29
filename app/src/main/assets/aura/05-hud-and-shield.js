@@ -517,11 +517,11 @@
         // sur toute la bande : on garde la protection statique pleine à volume fort et on laisse le limiteur -1 dBTP gérer les crêtes.
         var volDbNow = isFinite(+s.vol) ? +s.vol : -6;
         var lowVolMarginScale = (isNextOrCustomLight && !s.external)
-          ? Math.max(0.22, Math.min(1.0, (volDbNow + 30) / 20))
+          ? Math.max(0.18, Math.min(0.48, (volDbNow + 30) / 48))
           : 1.0;
         var postMarginDb = (immersionNode && on && !strictRefOn)
           ? (isNextOrCustomLight
-              ? Math.max(0, Math.min(8.5, Math.max(0, cachedTonePeakDb) * 0.60 * lowVolMarginScale + Math.max(0, appliedBassDb - 0.25) * 0.55))
+              ? Math.max(0, Math.min(8.5, Math.max(0, cachedTonePeakDb) * 0.52 * lowVolMarginScale + Math.max(0, appliedBassDb - 0.25) * 0.55))
               : Math.max(0, Math.min(9.5, Math.max(0, cachedTonePeakDb) * 0.78 + Math.max(0, appliedBassDb) * 0.78 + (imm > 0 ? 0.55 : 0))))
           : 0;
         var tgtTrimGain = Math.min(0.9958, Math.pow(10, -postMarginDb / 20));
