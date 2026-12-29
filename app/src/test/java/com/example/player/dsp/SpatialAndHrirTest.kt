@@ -246,4 +246,250 @@ class SpatialAndHrirTest {
         }
         assertEquals("2x2 FIR XTC must have zero leak on centered mono voice", 0.0, maxMonoLeak, 1e-12)
     }
+
+    @Test
+    fun spatialMidSideExpanderEngagesOnlyOnWideSpeakersMaterial() {
+        fun measureExpanderGainDb(
+            freqHz: Double,
+            isNextOrCustom: Boolean = true,
+            isExternalEffective: Boolean = false,
+            heritageActive: Boolean = false,
+            isStereoSpace: Boolean = false,
+            vocGate: Double = 0.0,
+            stemVoice: Double = 0.0,
+            totalSamples: Int = 36000,
+            measureStart: Int = 24000,
+        ): Pair<Double, Double> {
+            val spatial = Spatial().apply { prepare(sampleRate) }
+            val f = DspFrame().apply {
+                sampleRateHz = sampleRate
+                calMode = if (isNextOrCustom) AuraCalMode.NEXT else AuraCalMode.V66
+                this.isNextOrCustom = isNextOrCustom
+                this.isExternalEffective = isExternalEffective
+                this.heritageActive = heritageActive
+                this.isStereoSpace = isStereoSpace
+                vocGateSmooth = vocGate
+                this.stemVoice = stemVoice
+                quietFloorGate = 1.0
+                inCrestDbLive = 6.0
+                widthGainSm = 1.0
+                autoWidthMul = 1.0
+                sceneRespirationMode = 0
+                dlgPriorityMul = 1.0
+                roomMixSm = 0.0
+                rearMixSm = 0.0
+                domeMixSm = 0.0
+                xtcMixSm = 0.0
+            }
+            var drySq = 0.0
+            var outSq = 0.0
+            var maxExtra = 0.0
+            for (n in 0 until totalSamples) {
+                val s = 0.22 * sin(2.0 * PI * freqHz * n / sampleRate)
+                f.midOut = 0.0
+                f.side = s
+                f.sideSpatial = s
+                f.sideOut = s
+                spatial.process(f)
+                if (n >= measureStart) {
+                    val out = f.sideBase + f.extraSide
+                    drySq += s * s
+                    outSq += out * out
+                    maxExtra = maxOf(maxExtra, abs(f.extraSide))
+                }
+            }
+            val gainDb = 10.0 * log10((outSq + 1e-18) / (drySq + 1e-18))
+            return gainDb to maxExtra
+        }
+
+        // (a) Strictly zero on headphones, V66, Heritage, and Stereo mode
+        val (_, extraHp) = measureExpanderGainDb(900.0, isExternalEffective = true)
+        val (_, extraV66) = measureExpanderGainDb(900.0, isNextOrCustom = false)
+        val (_, extraHer) = measureExpanderGainDb(900.0, heritageActive = true)
+        val (_, extraSt) = measureExpanderGainDb(900.0, isStereoSpace = true)
+        assertEquals("Expander must be strictly 0.0 on headphones", 0.0, extraHp, 1e-12)
+        assertEquals("Expander must be strictly 0.0 on V66", 0.0, extraV66, 1e-12)
+        assertEquals("Expander must be strictly 0.0 on Heritage", 0.0, extraHer, 1e-12)
+        assertEquals("Expander must be strictly 0.0 in Stereo mode", 0.0, extraSt, 1e-12)
+
+        // (b) Strictly zero when vocGate >= 0.50 or stemVoice >= 0.50
+        val (_, extraDlg) = measureExpanderGainDb(900.0, vocGate = 0.55)
+        val (_, extraStemV) = measureExpanderGainDb(900.0, stemVoice = 0.55)
+        assertEquals("Expander must be strictly 0.0 during dialogue (vocGate=0.55)", 0.0, extraDlg, 1e-12)
+        assertEquals("Expander must be strictly 0.0 during voice stem (stemVoice=0.55)", 0.0, extraStemV, 1e-12)
+
+        // Anti-pumping: after dialogue stops, a 60 ms micro-pause must open < 35% of steady-state ASW gain
+        val (fullGainDb, _) = measureExpanderGainDb(900.0)
+        val pauseSpatial = Spatial().apply { prepare(sampleRate) }
+        val fp = DspFrame().apply {
+            sampleRateHz = sampleRate
+            calMode = AuraCalMode.NEXT
+            isNextOrCustom = true
+            isExternalEffective = false
+            heritageActive = false
+            isStereoSpace = false
+            quietFloorGate = 1.0
+            inCrestDbLive = 6.0
+            widthGainSm = 1.0
+            autoWidthMul = 1.0
+            sceneRespirationMode = 0
+            dlgPriorityMul = 1.0
+            roomMixSm = 0.0
+            rearMixSm = 0.0
+            domeMixSm = 0.0
+            xtcMixSm = 0.0
+        }
+        for (n in 0 until 12000) {
+            val s = 0.22 * sin(2.0 * PI * 900.0 * n / sampleRate)
+            fp.side = s; fp.sideSpatial = s; fp.sideOut = s; fp.vocGateSmooth = 0.85
+            pauseSpatial.process(fp)
+        }
+        var pauseDrySq = 0.0
+        var pauseOutSq = 0.0
+        val pauseSamples = (0.060 * sampleRate).toInt()
+        for (n in 0 until pauseSamples) {
+            val s = 0.22 * sin(2.0 * PI * 900.0 * n / sampleRate)
+            fp.side = s; fp.sideSpatial = s; fp.sideOut = s; fp.vocGateSmooth = 0.0
+            pauseSpatial.process(fp)
+            if (n >= pauseSamples - 512) {
+                val out = fp.sideBase + fp.extraSide
+                pauseDrySq += s * s
+                pauseOutSq += out * out
+            }
+        }
+        val pauseGainDb = 10.0 * log10((pauseOutSq + 1e-18) / (pauseDrySq + 1e-18))
+        assertTrue(
+            "60 ms micro-pause must stay well below 35% of steady-state gain (pause=${pauseGainDb} dB vs full=${fullGainDb} dB)",
+            pauseGainDb < fullGainDb * 0.35,
+        )
+
+        // (c) Spectral shaping: ASW boost at 900 Hz, minimal at 150 Hz and 2850 Hz (Tab S8U resonance guard)
+        val (gain150Db, _) = measureExpanderGainDb(150.0)
+        val (gain2850Db, _) = measureExpanderGainDb(2850.0)
+        assertTrue(
+            "ASW expander must boost 900 Hz side by +1.15..+1.75 dB (got $fullGainDb dB)",
+            fullGainDb in 1.15..1.75,
+        )
+        assertTrue(
+            "ASW expander must avoid low-bass buildup at 150 Hz (< +0.25 dB, got $gain150Db dB)",
+            gain150Db < 0.25,
+        )
+        assertTrue(
+            "ASW expander must stay gentle at Tab S8U 2850 Hz resonance (< +0.55 dB, got $gain2850Db dB)",
+            gain2850Db < 0.55,
+        )
+
+        // (d) Verify strictly downstream placement: upstream XTC/ER/FDN outputs stay identical whether expander is eligible or not
+        fun runWithBus(isStereo: Boolean): DoubleArray {
+            val sp = Spatial().apply { prepare(sampleRate) }
+            val f = DspFrame().apply {
+                sampleRateHz = sampleRate
+                calMode = AuraCalMode.NEXT
+                isNextOrCustom = true
+                isExternalEffective = false
+                heritageActive = false
+                isStereoSpace = isStereo
+                quietFloorGate = 1.0
+                inCrestDbLive = 6.0
+                widthGainSm = 1.0
+                autoWidthMul = 1.0
+                sceneRespirationMode = 0
+                dlgPriorityMul = 1.0
+                roomMixSm = 0.25
+                rearMixSm = 0.15
+                xtcMixSm = 0.45
+                xtcCpuFade = 1.0
+                xtcTapFL = 6.6
+                xtcTapFR = 6.6
+                xtcIldL = 1.0; xtcIldR = 1.0
+                xtcIldLoL = 1.0; xtcIldLoR = 1.0
+                xtcIldHiL = 1.0; xtcIldHiR = 1.0
+            }
+            var acc = DoubleArray(4)
+            for (n in 0 until 4096) {
+                val s = 0.20 * sin(2.0 * PI * 900.0 * n / sampleRate)
+                f.side = s; f.sideSpatial = s; f.sideOut = s
+                sp.process(f)
+                acc[0] += abs(f.xtcAddL); acc[1] += abs(f.xtcAddR)
+                acc[2] += abs(f.rL); acc[3] += abs(f.rR)
+            }
+            return acc
+        }
+        val busOn = runWithBus(false)
+        val busOff = runWithBus(true)
+        for (i in 0..3) {
+            assertEquals("Upstream XTC/ER bus[$i] must be bit-identical regardless of ASW expander", busOff[i], busOn[i], 1e-12)
+        }
+    }
+
+    @Test
+    fun xtcStereoLinkedSaturationPreservesAsymmetricBalanceAndPhysicalGeometry() {
+        val spatial = Spatial().apply { prepare(sampleRate) }
+
+        // 1. Portrait Tab S8 Ultra geometry (0.078 m) must be accepted without clamping up to 0.10 m
+        spatial.updateGeometry(spkHalfMeters = 0.078, distMeters = 0.55)
+        val portraitR1 = spatial.tapR1
+        spatial.updateGeometry(spkHalfMeters = 0.100, distMeters = 0.55)
+        val widerR1 = spatial.tapR1
+        assertTrue(
+            "Portrait spkHalf=0.078 m must yield distinct narrower geometry than 0.100 m (portraitR1=$portraitR1, widerR1=$widerR1)",
+            portraitR1 < widerR1,
+        )
+
+        // 2. Stereo-linked saturation on strong asymmetric XTC peak:
+        //    must bound max(|L|,|R|) <= XTC_OUT_SAT_KNEE and preserve the exact linear L/R RMS ratio
+        //    (whereas independent channel tanh flattens the ratio toward 1.0).
+        val l5 = DspTuning.L5_SideAndSpatial
+        fun measureAsymXtc(amp: Double): Triple<Double, Double, Double> {
+            val spSat = Spatial().apply { prepare(sampleRate) }
+            val f = DspFrame().apply {
+                sampleRateHz = sampleRate
+                calMode = AuraCalMode.NEXT
+                isNextOrCustom = true
+                isExternalEffective = false
+                xtcMixSm = 0.82
+                xtcCpuFade = 1.0
+                xtcHiCpuFade = 1.0
+                xtcTapFL = 6.6
+                xtcTapFR = 6.6
+                xtcTapLoFL = 7.4
+                xtcTapLoFR = 7.4
+                xtcLoLpA = 0.28
+                xtcIldL = 0.88; xtcIldR = 1.12
+                xtcIldLoL = 0.85; xtcIldLoR = 1.15
+                xtcIldHiL = 0.55; xtcIldHiR = 1.45
+                vocGateSmooth = 0.0
+                quietFloorGate = 1.0
+            }
+            var maxPeak = 0.0
+            var sqL = 0.0
+            var sqR = 0.0
+            for (n in 0 until 2048) {
+                val s = amp * sin(2.0 * PI * 3200.0 * n / sampleRate)
+                f.side = s; f.sideSpatial = s; f.sideOut = s
+                spSat.process(f)
+                val pk = maxOf(abs(f.xtcAddL), abs(f.xtcAddR))
+                if (pk > maxPeak) maxPeak = pk
+                if (n >= 512) {
+                    sqL += f.xtcAddL * f.xtcAddL
+                    sqR += f.xtcAddR * f.xtcAddR
+                }
+            }
+            val rmsL = sqrt(sqL / 1536.0)
+            val rmsR = sqrt(sqR / 1536.0)
+            return Triple(maxPeak, rmsL, rmsR)
+        }
+        val (linPeak, linL, linR) = measureAsymXtc(0.05)
+        val (satPeak, satL, satR) = measureAsymXtc(2.6)
+        val linRatio = linL / (linR + 1e-18)
+        val satRatio = satL / (satR + 1e-18)
+        assertTrue("Linear reference must stay below knee (linPeak=$linPeak)", linPeak < 0.05)
+        assertTrue("Linear reference must show clear L/R asymmetry (linRatio=$linRatio)", linRatio < 0.82)
+        assertTrue("Stereo-linked XTC peak must stay <= knee (${l5.XTC_OUT_SAT_KNEE}, got $satPeak)", satPeak <= l5.XTC_OUT_SAT_KNEE + 1e-12)
+        assertTrue("Asymmetric XTC test must drive strong saturation region (satPeak=$satPeak)", satPeak > 0.72)
+        assertTrue(
+            "Stereo-linked saturation must preserve linear L/R RMS ratio (linRatio=$linRatio, satRatio=$satRatio)",
+            abs(satRatio - linRatio) < 0.03,
+        )
+    }
 }

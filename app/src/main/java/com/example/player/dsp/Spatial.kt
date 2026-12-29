@@ -28,6 +28,12 @@ class Spatial : DspStage {
     private val sideDiffHp = MonoBiquad()
     private val sideDiffApL = MonoBiquad()
     private val sideDiffApR = MonoBiquad()
+    // Gated ASW mid-side expander (380 Hz–1.65 kHz, +1.55 dB; strictly downstream on extraSide)
+    private val sideExpShelfLo = MonoBiquad()
+    private val sideExpShelfHi = MonoBiquad()
+    private var sideMidExpSm = 0.0
+    private var sideMidExpAtk = 0.00116
+    private var sideMidExpRel = 0.000116
     val hrirBank = HrirBank()
 
     // Thiran Order-1 all-pass interpolators (zero alloc, flat 0 dB HF response; gated to isNextOrCustom)
@@ -253,6 +259,8 @@ class Spatial : DspStage {
         sideDiffHp.setHighPass(fs, 1200.0, 0.7071)
         sideDiffApL.setAllPass(fs, 3200.0, 0.70)
         sideDiffApR.setAllPass(fs, 4800.0, 0.70)
+        sideExpShelfLo.setHighShelfAnalogMatched(fs, 380.0, 1.55, 0.80)
+        sideExpShelfHi.setHighShelfAnalogMatched(fs, 1650.0, -1.55, 0.80)
         xtcSplitA = 1.0 - exp(-2.0 * PI * 850.0 / fs)
         xtcPresHpA = 1.0 - exp(-2.0 * PI * 2000.0 / fs)
         xtcPresAirA = 1.0 - exp(-2.0 * PI * 5500.0 / fs)
@@ -318,6 +326,8 @@ class Spatial : DspStage {
         stageBloomDlgRel = 1.0 - exp(-1.0 / (fs * l5.STAGE_BLOOM_DLG_FALL_TC_SEC))
         sidePresAtk = 1.0 - exp(-1.0 / (fs * 0.002))
         sidePresRel = 1.0 - exp(-1.0 / (fs * 0.025))
+        sideMidExpAtk = 1.0 - exp(-1.0 / (fs * 0.018))
+        sideMidExpRel = 1.0 - exp(-1.0 / (fs * 0.180))
 
         reset()
     }
@@ -331,6 +341,9 @@ class Spatial : DspStage {
         sideDiffHp.resetState()
         sideDiffApL.resetState()
         sideDiffApR.resetState()
+        sideExpShelfLo.resetState()
+        sideExpShelfHi.resetState()
+        sideMidExpSm = 0.0
         hrirBank.reset()
         erThiranL1.reset(); erThiranL2.reset(); erThiranL3.reset()
         erThiranR1.reset(); erThiranR2.reset(); erThiranR3.reset()
@@ -1039,8 +1052,15 @@ class Spatial : DspStage {
 
             val rawXtcL = bandLoL + bandHiL
             val rawXtcR = bandLoR + bandHiR
-            xtcAddL = l5.XTC_OUT_SAT_KNEE * tanh(rawXtcL / l5.XTC_OUT_SAT_KNEE)
-            xtcAddR = l5.XTC_OUT_SAT_KNEE * tanh(rawXtcR / l5.XTC_OUT_SAT_KNEE)
+            val xtcPeak = max(abs(rawXtcL), abs(rawXtcR))
+            if (xtcPeak > 1e-12) {
+                val satScale = (l5.XTC_OUT_SAT_KNEE * tanh(xtcPeak / l5.XTC_OUT_SAT_KNEE)) / xtcPeak
+                xtcAddL = rawXtcL * satScale
+                xtcAddR = rawXtcR * satScale
+            } else {
+                xtcAddL = 0.0
+                xtcAddR = 0.0
+            }
         } else {
             xtcLoBufL[xtcW] = 0f
             xtcLoBufR[xtcW] = 0f
@@ -1081,7 +1101,22 @@ class Spatial : DspStage {
         val burstBloomScale = if (isNextOrCustom) l5.SIDE_BURST_BLOOM_SCALE else 0.85
         val sideBurstBloom = 1.0 + burstBloomScale * (frame.impactBoost - 1.0).coerceAtLeast(0.0) *
             (1.0 - l5.SIDE_BURST_VOC_DUCK * vocGate)
-        val extraSide = sideOut * (effWidthGain - 1.0).coerceAtLeast(0.0) * dlgPriorityMul * sideBurstBloom
+        val expEligible = spkNext && !frame.isStereoSpace && !frame.heritageActive
+        val vocEff = max(vocGate, frame.stemVoice)
+        val vocClear = 1.0 - smoothStep(0.18, 0.50, vocEff)
+        val expTarget = if (expEligible) sidePresent * vocClear * quietGate * hCrestEase * dlgPriorityMul else 0.0
+        val expAlpha = if (expTarget < sideMidExpSm) sideMidExpAtk else sideMidExpRel
+        sideMidExpSm += expAlpha * (expTarget - sideMidExpSm)
+        if (!expEligible && sideMidExpSm < 1e-6) sideMidExpSm = 0.0
+        val sideExpDelta = if (sideMidExpSm > 1e-5) {
+            val shaped = sideExpShelfHi.process(sideExpShelfLo.process(sideOut))
+            (shaped - sideOut) * sideMidExpSm
+        } else {
+            sideExpShelfLo.resetState()
+            sideExpShelfHi.resetState()
+            0.0
+        }
+        val extraSide = sideOut * (effWidthGain - 1.0).coerceAtLeast(0.0) * dlgPriorityMul * sideBurstBloom + sideExpDelta
 
         // Gentle BS2B crossfeed (<700 Hz, -11 dB) on headphones in Stereo or low-immersion mode:
         // operates strictly on Side so centered mono dialogue & 1 kHz transparency stay 0.00 dB untouched
