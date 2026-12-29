@@ -1,0 +1,5 @@
+# Local bench artifacts (audio, tooling, results) — never commit
+bench-work/
+scene_*.raw
+out_*.raw
+outp_*.raw
