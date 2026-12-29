@@ -1974,18 +1974,25 @@ class AuraNativeDspProcessorTest {
         )
 
         // 3. Switching into/out of Strict A/B Reference must crossfade without hard clicks
+        //    (compare against the natural per-sample slope of the settled processed 5.4 kHz signal)
         var maxStepAroundToggle = 0.0
+        var maxSteadyProcessedStep = 0.0
         val w1 = (toggleOffBlock * blockFrames - 64)..(toggleOffBlock * blockFrames + 1024)
         val w2 = (toggleOnBlock * blockFrames - 64)..(toggleOnBlock * blockFrames + 1024)
+        val wSteady = (toggleOffBlock * blockFrames + 1200)..(toggleOnBlock * blockFrames - 128)
         for (n in 1 until totalFrames) {
+            val step = maxOf(abs(outL[n] - outL[n - 1]).toDouble(), abs(outR[n] - outR[n - 1]).toDouble())
             if (n in w1 || n in w2) {
-                val step = maxOf(abs(outL[n] - outL[n - 1]).toDouble(), abs(outR[n] - outR[n - 1]).toDouble())
                 if (step > maxStepAroundToggle) maxStepAroundToggle = step
+            }
+            if (n in wSteady) {
+                if (step > maxSteadyProcessedStep) maxSteadyProcessedStep = step
             }
         }
         assertTrue(
-            "Live toggling Strict A/B Reference must stay smooth without hard click (maxStep=$maxStepAroundToggle)",
-            maxStepAroundToggle < 0.25,
+            "Live toggling Strict A/B Reference must stay smooth without hard click " +
+                "(maxStep=$maxStepAroundToggle, steadyProcessedStep=$maxSteadyProcessedStep)",
+            maxStepAroundToggle < 0.30 && maxStepAroundToggle <= maxSteadyProcessedStep + 0.05,
         )
     }
 

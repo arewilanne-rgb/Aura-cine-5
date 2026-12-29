@@ -952,8 +952,84 @@ class Spatial : DspStage {
         vocHaloW = (vocHaloW + 1) and vocHaloMask
 
         // 5. Dual-Band Holographic Off-Screen Stereo-Dipole XTC on >200 Hz Side (speakers-only in Aura Next)
-        //    - Band 1 (200-950 Hz): Woodworth 1.12x diffraction delay (Hermite 4-point) + gentle low-freq ILD
-        //    - Band 2 (950-6000 Hz): Geometric ITD (Hermite 4-point) + head-shadow + comb-notch + off-axis 400 ms auto-recede
+        processDualBandXtc(frame, sideOut, vocGate, quietGate, respXtcMul, sfxEff, sfxBodyPure)
+
+        // 6. Width, Gentle BS2B Headphone Crossfeed & 3-Profile 64-Tap Short Binaural HRIR Engine
+        val arcWidthMul = if (isNextOrCustom) (1.0 + 0.15 * frame.sceneCrescendo - 0.06 * frame.sceneIntimacy) else 1.0
+        // [LOOP 10] Stem 3 (Pure Orchestra/Music) -> stereo width 100% free (crest- & voice-guarded)
+        val musicWidthMul = if (isNextOrCustom) {
+            1.0 + l10.MUSIC_WIDTH_FREE_BOOST * musicPure * (1.0 - smoothStep(14.5, 17.5, frame.inCrestDbLive)) * (1.0 - 0.85 * vocGate)
+        } else {
+            1.0
+        }
+        val effWidthGain = frame.widthGainSm * frame.autoWidthMul * respWidthMul * heritageWidthMul * arcWidthMul * musicWidthMul
+        val widthKeep = if (effWidthGain < 1.0) effWidthGain else 1.0
+        var sideBase = if (isNextOrCustom) {
+            (frame.side + (sideOut - frame.sideSpatial)) * widthKeep
+        } else {
+            sideOut * widthKeep
+        }
+        val burstBloomScale = if (isNextOrCustom) l5.SIDE_BURST_BLOOM_SCALE else 0.85
+        val sideBurstBloom = 1.0 + burstBloomScale * (frame.impactBoost - 1.0).coerceAtLeast(0.0) *
+            (1.0 - l5.SIDE_BURST_VOC_DUCK * vocGate)
+        val sideExpDelta = processAswMidSideExpander(frame, spkNext, sideOut, sidePresent, vocGate, quietGate, hCrestEase, dlgPriorityMul)
+        val extraSide = sideOut * (effWidthGain - 1.0).coerceAtLeast(0.0) * dlgPriorityMul * sideBurstBloom + sideExpDelta
+
+        // Gentle BS2B crossfeed (<700 Hz, -11 dB) on headphones in Stereo or low-immersion mode:
+        // operates strictly on Side so centered mono dialogue & 1 kHz transparency stay 0.00 dB untouched
+        val bs2bTarget = if (isNextOrCustom && frame.isExternalEffective && (frame.isStereoSpace || frame.immersionNorm < 0.25)) 1.0 else 0.0
+        bs2bFadeSm += geomTapAlpha * (bs2bTarget - bs2bFadeSm)
+        if (bs2bFadeSm > 1e-4) {
+            bs2bLpState += bs2bLpA * (sideBase - bs2bLpState)
+            sideBase -= bs2bFadeSm * l5.BS2B_BLEED_LIN * bs2bLpState
+        } else {
+            bs2bLpState *= 0.98
+        }
+
+        var hrtfAddL = 0.0
+        var hrtfAddR = 0.0
+        if (frame.hrtfXfGainSm > 1e-4) {
+            val dryHpL = frame.midOut + sideBase + extraSide
+            val dryHpR = frame.midOut - sideBase - extraSide
+            hrirBank.process(dryHpL, dryHpR, frame.hrtfIdx)
+            val hrirBlend = (frame.hrtfXfGainSm * 3.1).coerceIn(0.0, 1.0)
+            val cL = hrtfConcha.processL(dryHpL)
+            val cR = hrtfConcha.processR(dryHpR)
+            hrtfAddL = hrirBlend * hrirBank.outDeltaL + frame.hrtfConchaMixSm * 0.45 * (cL - 0.35 * cR)
+            hrtfAddR = hrirBlend * hrirBank.outDeltaR + frame.hrtfConchaMixSm * 0.45 * (cR - 0.35 * cL)
+        } else {
+            hrirBank.reset()
+        }
+
+        frame.sideBase = sideBase
+        frame.extraSide = extraSide
+        frame.rL = rL
+        frame.rR = rR
+        frame.rearSigL = rearSigL
+        frame.rearSigR = rearSigR
+        frame.domeSigL = domeSigL
+        frame.domeSigR = domeSigR
+        frame.hrtfAddL = hrtfAddL
+        frame.hrtfAddR = hrtfAddR
+    }
+
+    /**
+     * Section 5 extracted helper (keeps [process] well below HotSpot's 8 KB HugeMethodLimit for JIT).
+     * Dual-Band Holographic Off-Screen Stereo-Dipole XTC on >200 Hz Side (speakers-only in Aura Next):
+     * - Band 1 (200-950 Hz): Woodworth 1.12x diffraction delay (Hermite 4-point) + gentle low-freq ILD
+     * - Band 2 (950-6000 Hz): Geometric ITD (Hermite 4-point) + head-shadow + comb-notch + off-axis 400 ms auto-recede
+     */
+    private fun processDualBandXtc(
+        frame: DspFrame,
+        sideOut: Double,
+        vocGate: Double,
+        quietGate: Double,
+        respXtcMul: Double,
+        sfxEff: Double,
+        sfxBodyPure: Double,
+    ) {
+        val l5 = DspTuning.L5_SideAndSpatial
+        val l10 = DspTuning.L10_Neural4Stem
         val xtcOffAxisTarget = if (frame.liveHeadActive && (!frame.liveFaceDetected || abs(frame.liveHeadXMeters) > l5.XTC_OFFAXIS_METERS)) {
             0.0
         } else {
@@ -1082,25 +1158,22 @@ class Spatial : DspStage {
         }
         xtcW = (xtcW + 1) and xtcMask
         xtcFirW = (xtcFirW + 1) and xtcFirMask
+        frame.xtcAddL = xtcAddL
+        frame.xtcAddR = xtcAddR
+        frame.xtcAdd = 0.5 * (xtcAddL - xtcAddR)
+    }
 
-        // 6. Width, Gentle BS2B Headphone Crossfeed & 3-Profile 64-Tap Short Binaural HRIR Engine
-        val arcWidthMul = if (isNextOrCustom) (1.0 + 0.15 * frame.sceneCrescendo - 0.06 * frame.sceneIntimacy) else 1.0
-        // [LOOP 10] Stem 3 (Pure Orchestra/Music) -> stereo width 100% free (crest- & voice-guarded)
-        val musicWidthMul = if (isNextOrCustom) {
-            1.0 + l10.MUSIC_WIDTH_FREE_BOOST * musicPure * (1.0 - smoothStep(14.5, 17.5, frame.inCrestDbLive)) * (1.0 - 0.85 * vocGate)
-        } else {
-            1.0
-        }
-        val effWidthGain = frame.widthGainSm * frame.autoWidthMul * respWidthMul * heritageWidthMul * arcWidthMul * musicWidthMul
-        val widthKeep = if (effWidthGain < 1.0) effWidthGain else 1.0
-        var sideBase = if (isNextOrCustom) {
-            (frame.side + (sideOut - frame.sideSpatial)) * widthKeep
-        } else {
-            sideOut * widthKeep
-        }
-        val burstBloomScale = if (isNextOrCustom) l5.SIDE_BURST_BLOOM_SCALE else 0.85
-        val sideBurstBloom = 1.0 + burstBloomScale * (frame.impactBoost - 1.0).coerceAtLeast(0.0) *
-            (1.0 - l5.SIDE_BURST_VOC_DUCK * vocGate)
+    /** Gated ASW mid-side expander (380 Hz–1.65 kHz, +1.55 dB) applied strictly downstream on extraSide. */
+    private fun processAswMidSideExpander(
+        frame: DspFrame,
+        spkNext: Boolean,
+        sideOut: Double,
+        sidePresent: Double,
+        vocGate: Double,
+        quietGate: Double,
+        hCrestEase: Double,
+        dlgPriorityMul: Double,
+    ): Double {
         val expEligible = spkNext && !frame.isStereoSpace && !frame.heritageActive
         val vocEff = max(vocGate, frame.stemVoice)
         val vocClear = 1.0 - smoothStep(0.18, 0.50, vocEff)
@@ -1108,7 +1181,7 @@ class Spatial : DspStage {
         val expAlpha = if (expTarget < sideMidExpSm) sideMidExpAtk else sideMidExpRel
         sideMidExpSm += expAlpha * (expTarget - sideMidExpSm)
         if (!expEligible && sideMidExpSm < 1e-6) sideMidExpSm = 0.0
-        val sideExpDelta = if (sideMidExpSm > 1e-5) {
+        return if (sideMidExpSm > 1e-5) {
             val shaped = sideExpShelfHi.process(sideExpShelfLo.process(sideOut))
             (shaped - sideOut) * sideMidExpSm
         } else {
@@ -1116,47 +1189,6 @@ class Spatial : DspStage {
             sideExpShelfHi.resetState()
             0.0
         }
-        val extraSide = sideOut * (effWidthGain - 1.0).coerceAtLeast(0.0) * dlgPriorityMul * sideBurstBloom + sideExpDelta
-
-        // Gentle BS2B crossfeed (<700 Hz, -11 dB) on headphones in Stereo or low-immersion mode:
-        // operates strictly on Side so centered mono dialogue & 1 kHz transparency stay 0.00 dB untouched
-        val bs2bTarget = if (isNextOrCustom && frame.isExternalEffective && (frame.isStereoSpace || frame.immersionNorm < 0.25)) 1.0 else 0.0
-        bs2bFadeSm += geomTapAlpha * (bs2bTarget - bs2bFadeSm)
-        if (bs2bFadeSm > 1e-4) {
-            bs2bLpState += bs2bLpA * (sideBase - bs2bLpState)
-            sideBase -= bs2bFadeSm * l5.BS2B_BLEED_LIN * bs2bLpState
-        } else {
-            bs2bLpState *= 0.98
-        }
-
-        var hrtfAddL = 0.0
-        var hrtfAddR = 0.0
-        if (frame.hrtfXfGainSm > 1e-4) {
-            val dryHpL = frame.midOut + sideBase + extraSide
-            val dryHpR = frame.midOut - sideBase - extraSide
-            hrirBank.process(dryHpL, dryHpR, frame.hrtfIdx)
-            val hrirBlend = (frame.hrtfXfGainSm * 3.1).coerceIn(0.0, 1.0)
-            val cL = hrtfConcha.processL(dryHpL)
-            val cR = hrtfConcha.processR(dryHpR)
-            hrtfAddL = hrirBlend * hrirBank.outDeltaL + frame.hrtfConchaMixSm * 0.45 * (cL - 0.35 * cR)
-            hrtfAddR = hrirBlend * hrirBank.outDeltaR + frame.hrtfConchaMixSm * 0.45 * (cR - 0.35 * cL)
-        } else {
-            hrirBank.reset()
-        }
-
-        frame.sideBase = sideBase
-        frame.extraSide = extraSide
-        frame.xtcAddL = xtcAddL
-        frame.xtcAddR = xtcAddR
-        frame.xtcAdd = 0.5 * (xtcAddL - xtcAddR)
-        frame.rL = rL
-        frame.rR = rR
-        frame.rearSigL = rearSigL
-        frame.rearSigR = rearSigR
-        frame.domeSigL = domeSigL
-        frame.domeSigR = domeSigR
-        frame.hrtfAddL = hrtfAddL
-        frame.hrtfAddR = hrtfAddR
     }
 
     private fun Int.nextPowerOfTwo(): Int {
