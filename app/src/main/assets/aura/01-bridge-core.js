@@ -783,7 +783,7 @@
     if (playing && headStatAt) headStats[state] += Math.min(2000, now - headStatAt);
     headStatAt = now;
     var msg = null;
-    var effSpk = isFinite(+settings.spkHalf) && +settings.spkHalf > 0.05 ? Math.max(0.10, Math.min(0.22, +settings.spkHalf)) : (settings.geo && settings.geo.spk > 0 ? +settings.geo.spk : 0.155);
+    var effSpk = isFinite(+settings.spkHalf) && +settings.spkHalf > 0.05 ? Math.max(0.065, Math.min(0.22, +settings.spkHalf)) : (settings.geo && settings.geo.spk > 0 ? +settings.geo.spk : (settings.landscape === false ? 0.078 : 0.163));
     if (settings.pose && settings.pose.d > 0) msg = {x:+settings.pose.x || 0, d:+settings.pose.d, dist:+settings.dist || 0.55,
       spk:effSpk, head:settings.geo && settings.geo.head > 0 ? +settings.geo.head : 0.0875,
       rec:!!(settings.on && settings.landscape && !settings.external && settings.space === "dolby")};

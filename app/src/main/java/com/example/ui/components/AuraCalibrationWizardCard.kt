@@ -161,9 +161,9 @@ fun AuraCalibrationWizardCard(
     val scope = rememberCoroutineScope()
 
     val defaultSpkHalf = when {
-        settings.deviceProfile == AuraDeviceProfile.TAB_S8_ULTRA -> if (isLandscape) 0.159f else 0.138f
-        isLandscape -> 0.159f
-        else -> 0.138f
+        settings.deviceProfile == AuraDeviceProfile.TAB_S8_ULTRA -> if (isLandscape) 0.163f else 0.078f
+        isLandscape -> 0.163f
+        else -> 0.078f
     }
     val detectedOutput = remember(isExternalOutput, context) {
         AcousticRoomCalibrator.detectActiveOutput(context, fallbackExternal = isExternalOutput)
@@ -192,7 +192,7 @@ fun AuraCalibrationWizardCard(
     var draftDist by remember { mutableFloatStateOf(settings.dist.coerceIn(0.30f, 1.10f)) }
     var draftSpkHalf by remember {
         mutableFloatStateOf(
-            if (settings.spkHalfMeters > 0.05f) settings.spkHalfMeters.coerceIn(0.10f, 0.22f)
+            if (settings.spkHalfMeters > 0.05f) settings.spkHalfMeters.coerceIn(0.065f, 0.22f)
             else defaultSpkHalf
         )
     }
@@ -211,7 +211,7 @@ fun AuraCalibrationWizardCard(
         if (autoStage == AutoRunStage.IDLE && manualPreviewMode == null) {
             draftDist = settings.dist.coerceIn(0.30f, 1.10f)
             draftSpkHalf = if (settings.spkHalfMeters > 0.05f) {
-                settings.spkHalfMeters.coerceIn(0.10f, 0.22f)
+                settings.spkHalfMeters.coerceIn(0.065f, 0.22f)
             } else {
                 defaultSpkHalf
             }
@@ -276,7 +276,7 @@ fun AuraCalibrationWizardCard(
         val outputNow = AcousticRoomCalibrator.detectActiveOutput(context, fallbackExternal = isExternalOutput)
         val beforeSnap = CalibrationSnapshot(
             dist = settings.dist.coerceIn(0.30f, 1.10f),
-            spkHalf = if (settings.spkHalfMeters > 0.05f) settings.spkHalfMeters.coerceIn(0.10f, 0.22f) else defaultSpkHalf,
+            spkHalf = if (settings.spkHalfMeters > 0.05f) settings.spkHalfMeters.coerceIn(0.065f, 0.22f) else defaultSpkHalf,
             room = settings.room.coerceIn(0f, 1f),
             headOffset = settings.headOffsetMeters.coerceIn(-0.20f, 0.20f),
             xtcCalOffsetUs = settings.xtcCalOffsetUs.coerceIn(-60f, 60f),
@@ -1223,7 +1223,7 @@ fun AuraCalibrationWizardCard(
                                 draftSpkHalf = it
                                 onSaveCalibration(draftDist, draftSpkHalf, draftHrtf, null, null, draftXtcTrimUs, null, null)
                             },
-                            valueRange = 0.10f..0.22f,
+                            valueRange = 0.065f..0.22f,
                             colors = SliderDefaults.colors(
                                 thumbColor = colorScheme.secondary,
                                 activeTrackColor = colorScheme.secondary,

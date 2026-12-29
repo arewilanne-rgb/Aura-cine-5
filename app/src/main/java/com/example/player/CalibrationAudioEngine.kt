@@ -45,7 +45,7 @@ class CalibrationAudioEngine(
         private set
     @Volatile var distMeters: Float = 0.55f
         private set
-    @Volatile var spkHalfMeters: Float = 0.159f
+    @Volatile var spkHalfMeters: Float = 0.163f
         private set
     @Volatile var hrtfProfile: Int = 0
         private set
@@ -61,7 +61,7 @@ class CalibrationAudioEngine(
     ) {
         this.activeMode = mode
         this.distMeters = distMeters.coerceIn(0.30f, 1.10f)
-        this.spkHalfMeters = spkHalfMeters.coerceIn(0.10f, 0.22f)
+        this.spkHalfMeters = spkHalfMeters.coerceIn(0.065f, 0.22f)
         this.hrtfProfile = hrtfProfile.coerceIn(0, 2)
     }
 
@@ -215,10 +215,10 @@ class CalibrationAudioEngine(
         while (scope.isActive && !stopRequested && sampleIndex < maxSamples) {
             val mode = activeMode
             val dCl = distMeters.toDouble().coerceIn(0.30, 1.10)
-            val spkHalf = spkHalfMeters.toDouble().coerceIn(0.10, 0.22)
-            val rNear = hypot(max(0.02, spkHalf - 0.0875), dCl)
+            val spkHalf = spkHalfMeters.toDouble().coerceIn(0.065, 0.22)
+            val rNear = hypot(kotlin.math.abs(spkHalf - 0.0875), dCl)
             val rFar = hypot(spkHalf + 0.0875, dCl)
-            val xtcTauS = ((rFar - rNear) / 343.0).coerceIn(0.00007, 0.00042)
+            val xtcTauS = ((rFar - rNear) / 343.0).coerceIn(0.000045, 0.00042)
             val xtcTapF = (xtcTauS * fs).coerceIn(1.0, 60.0)
             val xtcFc = 2400.0 + 950.0 * ((0.85 - dCl) / 0.50).coerceIn(0.0, 1.0)
             val xtcLpA = 1.0 - exp(-2.0 * PI * xtcFc / fs)

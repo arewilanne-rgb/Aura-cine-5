@@ -486,7 +486,7 @@
         var rawBassGain = 1.45 * Math.max(0, Math.min(1, s.bass || 0)) + (on ? currentLook().bass : 0);
         var postBassScale = (immersionNode && !s.external && rawBassGain > 0) ? (isNextOrCustomLight ? 0.0 : (calState.mode === "current" ? 0.45 : 0.55)) : 1.0;
         var appliedBassDb = rawBassGain * postBassScale;
-        var spkHalfVal = isFinite(+s.spkHalf) && +s.spkHalf > 0.05 ? Math.max(0.10, Math.min(0.22, +s.spkHalf)) : 0;
+        var spkHalfVal = isFinite(+s.spkHalf) && +s.spkHalf > 0.05 ? Math.max(0.065, Math.min(0.22, +s.spkHalf)) : 0;
         var impAtkMs = isFinite(+s.impactAttackMs) ? Math.max(3.0, Math.min(10.0, +s.impactAttackMs)) : 6.0;
         var impBodyMs = isFinite(+s.impactBodyMs) ? Math.max(40.0, Math.min(120.0, +s.impactBodyMs)) : 75.0;
         var strictRefOn = !!(s.ab && s.ab.strictRef);
@@ -957,7 +957,7 @@
         wide.envelop(dolbyEnvelopeDb(s, on));
         // Rendu 3D : le son est déjà calculé pour chaque oreille, l'annulation doit être complète.
         // Sans modules (repli) : annulation dosée par l'Immersion ; son d'essai : effet franc.
-        var spkHalfB = isFinite(+s.spkHalf) && +s.spkHalf > 0.05 ? Math.max(0.10, Math.min(0.22, +s.spkHalf)) : (s.geo && s.geo.spk > 0 ? +s.geo.spk : 0.155);
+        var spkHalfB = isFinite(+s.spkHalf) && +s.spkHalf > 0.05 ? Math.max(0.065, Math.min(0.22, +s.spkHalf)) : (s.geo && s.geo.spk > 0 ? +s.geo.spk : (s.landscape === false ? 0.078 : 0.163));
         var geo = { spk: spkHalfB, head: s.geo && s.geo.head > 0 ? +s.geo.head : 0.0875 };
         if (aura3d) space.setPose(pz, geo);
         space.set(aura3d ? (render ? 1 : (s.test ? Math.max(imm, 0.85) : imm)) : 0, tc);

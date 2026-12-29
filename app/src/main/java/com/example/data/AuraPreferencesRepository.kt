@@ -88,7 +88,7 @@ class AuraPreferencesRepository(private val context: Context) {
             space = AuraSpaceMode.fromWire(prefs[Keys.SPACE]),
             look = AuraSoundLook.fromWire(prefs[Keys.LOOK]),
             dist = (prefs[Keys.DIST] ?: 0.55f).coerceIn(0.30f, 1.10f),
-            spkHalfMeters = (prefs[Keys.SPK_HALF] ?: 0f).let { if (it <= 0f) 0f else it.coerceIn(0.10f, 0.22f) },
+            spkHalfMeters = (prefs[Keys.SPK_HALF] ?: 0f).let { if (it <= 0f) 0f else it.coerceIn(0.065f, 0.22f) },
             headOffsetMeters = (prefs[Keys.HEAD_OFFSET] ?: 0f).coerceIn(-0.20f, 0.20f),
             xtcCalOffsetUs = (prefs[Keys.XTC_CAL_OFFSET_US] ?: 0f).coerceIn(-60f, 60f),
             hrtfProfile = (prefs[Keys.HRTF_PROFILE] ?: -1).coerceIn(-1, 2),

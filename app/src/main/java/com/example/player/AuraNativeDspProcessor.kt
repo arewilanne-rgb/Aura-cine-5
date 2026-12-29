@@ -561,18 +561,19 @@ class AuraNativeDspProcessor(
         // Dual-Band Holographic Off-Screen XTC + Geometry-Coupled Early Reflections
         val dCl = cfg.dist.toDouble().coerceIn(0.30, 1.10)
         val spkHalf = if (cfg.spkHalfMeters > 0.05f) {
-            cfg.spkHalfMeters.toDouble().coerceIn(0.10, 0.22)
+            cfg.spkHalfMeters.toDouble().coerceIn(0.065, 0.22)
         } else {
             devProfile.defaultSpkHalf(cfg.isLandscape)
         }
         val hx = if (isNextOrCustom) cfg.headOffsetMeters.toDouble().coerceIn(-0.20, 0.20) else 0.0
-        val rLNear = hypot(max(0.02, spkHalf + hx - 0.0875), dCl)
+        val rLNear = hypot(if (cfg.isLandscape) max(0.02, spkHalf + hx - 0.0875) else kotlin.math.abs(spkHalf + hx - 0.0875), dCl)
         val rLFar = hypot(spkHalf + hx + 0.0875, dCl)
-        val rRNear = hypot(max(0.02, spkHalf - hx - 0.0875), dCl)
+        val rRNear = hypot(if (cfg.isLandscape) max(0.02, spkHalf - hx - 0.0875) else kotlin.math.abs(spkHalf - hx - 0.0875), dCl)
         val rRFar = hypot(spkHalf - hx + 0.0875, dCl)
         val calOffS = if (isNextOrCustom) cfg.xtcCalOffsetUs.toDouble().coerceIn(-60.0, 60.0) * 1e-6 else 0.0
-        val xtcTauL = ((rLFar - rLNear) / 343.0 + calOffS).coerceIn(0.00007, 0.00042)
-        val xtcTauR = ((rRFar - rRNear) / 343.0 + calOffS).coerceIn(0.00007, 0.00042)
+        val tauMin = if (cfg.isLandscape) 0.00007 else 0.000045
+        val xtcTauL = ((rLFar - rLNear) / 343.0 + calOffS).coerceIn(tauMin, 0.00042)
+        val xtcTauR = ((rRFar - rRNear) / 343.0 + calOffS).coerceIn(tauMin, 0.00042)
         val xtcTauS = 0.5 * (xtcTauL + xtcTauR)
         val maxXtcTap = (chain.spatial.xtcBufSize - 4).toDouble()
         val xtcTapF = (xtcTauS * sampleRateHz).coerceIn(1.0, maxXtcTap)

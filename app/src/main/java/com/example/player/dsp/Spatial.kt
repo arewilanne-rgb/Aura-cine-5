@@ -396,7 +396,7 @@ class Spatial : DspStage {
      * and viewing distance so the virtual room scales naturally with physical listening geometry.
      */
     fun updateGeometry(spkHalfMeters: Double, distMeters: Double) {
-        val spk = spkHalfMeters.coerceIn(0.10, 0.22)
+        val spk = spkHalfMeters.coerceIn(0.065, 0.22)
         val dist = distMeters.coerceIn(0.30, 1.10)
         if (abs(spk - lastGeomSpkHalf) < 0.001 && abs(dist - lastGeomDist) < 0.005) return
         lastGeomSpkHalf = spk
@@ -407,7 +407,7 @@ class Spatial : DspStage {
         val maxTap = reflBufL.size - 8
         // Distance scales virtual room depth (0.78x at 30 cm -> 1.32x at 110 cm); speaker width tunes L/R asymmetry
         val depthScale = (0.78 + 0.68 * ((dist - 0.30) / 0.80)).coerceIn(0.75, 1.35)
-        val widthAsym = (1.14 + 0.45 * ((spk - 0.10) / 0.12)).coerceIn(1.12, 1.24)
+        val widthAsym = (1.14 + 0.45 * ((spk - 0.065) / 0.155)).coerceIn(1.12, 1.24)
         // Haas-separated out-of-tablet early reflections (used exclusively on Next/Custom)
         tapL1 = ((fs * l5.ER_TAP1_SEC * depthScale).toInt()).coerceIn(16, maxTap)
         tapL2 = ((fs * l5.ER_TAP2_SEC * depthScale).toInt()).coerceIn(32, maxTap)
