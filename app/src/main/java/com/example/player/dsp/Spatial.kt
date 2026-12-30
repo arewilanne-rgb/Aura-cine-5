@@ -156,12 +156,12 @@ class Spatial : DspStage {
     private var xtcFirDiag = FloatArray(32)
     private var xtcFirCrossL = FloatArray(32)
     private var xtcFirCrossR = FloatArray(32)
-    private val xtcFirReD = DoubleArray(65)
-    private val xtcFirImD = DoubleArray(65)
-    private val xtcFirReL = DoubleArray(65)
-    private val xtcFirImL = DoubleArray(65)
-    private val xtcFirReR = DoubleArray(65)
-    private val xtcFirImR = DoubleArray(65)
+    private val xtcFirReD = DoubleArray(129)
+    private val xtcFirImD = DoubleArray(129)
+    private val xtcFirReL = DoubleArray(129)
+    private val xtcFirImL = DoubleArray(129)
+    private val xtcFirReR = DoubleArray(129)
+    private val xtcFirImR = DoubleArray(129)
     private var xtcFirTauL = -1.0
     private var xtcFirTauR = -1.0
     private var xtcFirGL = -1.0
@@ -548,8 +548,8 @@ class Spatial : DspStage {
         shadowFcHz: Double,
     ) {
         val fs = sampleRateHz
-        val m = 128
-        val halfM = 64
+        val m = if (fs > 50000.0) 256 else 128
+        val halfM = m / 2
         val kTaps = xtcFirK
         val tauAvg = 0.5 * (tauL + tauR)
         val fComb = 1.0 / max(1e-5, tauL + tauR)
