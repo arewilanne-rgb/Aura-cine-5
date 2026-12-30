@@ -725,7 +725,7 @@ class VocalPlane : DspStage {
         } else {
             0.0
         }
-        val rawCharPresDb = (frame.vBassDelta * l1.CHAR_PRES_SLOPE_DB * frame.vocGateSmooth + sfVoiceBoostDb + softVocPresDb + 0.75 * nextSpkSpeechCharGate)
+        val rawCharPresDb = (frame.vBassDelta * l1.CHAR_PRES_SLOPE_DB * frame.vocGateSmooth + sfVoiceBoostDb + softVocPresDb + 1.05 * nextSpkSpeechCharGate)
             .coerceIn(-1.8, 2.8)
         val charPresDb = if (frame.isNextOrCustom && rawCharPresDb > 0.0) {
             val baseUpperMidDb = (if (curV66ClarityDb.isNaN()) 0.0 else curV66ClarityDb).coerceAtLeast(0.0) +
