@@ -145,7 +145,7 @@ const erLen=fs>96000?8192:fs>50000?4096:2048;
 const mkLr2=(fc,hp)=>{const w=2*Math.PI*Math.min(fc,fs*.44)/fs,cs=Math.cos(w),al=Math.sin(w),a0=1+al,a1=-2*cs/a0,a2=(1-al)/a0;if(hp){const k=-(1+cs)/(2*a0);return new Float64Array([k,-2*k,k,a1,a2]);}const k=(1-cs)/(2*a0);return new Float64Array([k,2*k,k,a1,a2]);};
 const mkLpQ=(fc,q)=>{const w=2*Math.PI*Math.min(fc,fs*.44)/fs,cs=Math.cos(w),al=Math.sin(w)/(2*q),a0=1+al;return new Float64Array([(1-cs)/(2*a0),(1-cs)/a0,(1-cs)/(2*a0),-2*cs/a0,(1-al)/a0]);};
 const mkBpQ=(fc,q)=>{const w=2*Math.PI*Math.min(fc,fs*.44)/fs,cs=Math.cos(w),al=Math.sin(w)/(2*q),a0=1+al;return new Float64Array([al/a0,0,-al/a0,-2*cs/a0,(1-al)/a0]);};
-this._s8u={subLpL:0,subLpR:0,subEnv:0,subLpA:pHz(54),exc2C:mkLpQ(148,.85),exc2S:new Float64Array(2),xDispEnv:0,vbBpC:mkBpQ(155,1.15),vbBpS:new Float64Array(2),loSideLp:0,loSideLpA:pHz(118),breathSm:0,aBrAtk:0,aBrRel:0,actElevSm:0,wBassWide:null,wSideAsw:null,psi:null,erBufL:new Float32Array(erLen),erBufR:new Float32Array(erLen),erMask:erLen-1,erW:0,erDirty:false,resPan:0,erPanSm:0,aErPan:pS(.004),panB0:0,panB1:0,panB2:0,erPan0Sm:0,erPan1Sm:0,erPan2Sm:0,erLp1C:mkLr2(1530,false),erHp1C:mkLr2(1530,true),erLp2C:mkLr2(3800,false),erHp2C:mkLr2(3800,true),erLp1S:new Float64Array(2),erHp1S:new Float64Array(2),erLp2S:new Float64Array(2),erHp2S:new Float64Array(2),cohObj:0,cohObjSm:0,aCohObj:pS(.006),lastFdnIn:0,lastDomeL:0,lastDomeR:0,erCLpL:0,erCLpR:0,erCLpA:pHz(2400),vhApC:mkAp(920),vhApX:0,vhApY:0,dmApCL:mkAp(2100),dmApCR:mkAp(3400),dmApXL:0,dmApYL:0,dmApXR:0,dmApYR:0,shareAmb:1,shareGeo:1,shareMinAmb:1,shareMinGeo:1,s8uFlushed:true,roomEqFlushed:true,rEqCR:new Float64Array(45),rEqAsym:false,rEqAnyEq:false,lrGainL:1,lrGainR:1,lrDelL:0,lrDelR:0,lrDelFracL:0,lrDelFracR:0,lrThXL:0,lrThYL:0,lrThXR:0,lrThYR:0,lrDelBufL:new Float32Array(256),lrDelBufR:new Float32Array(256),lrDelW:0,surfMode:"neutral",surfCnt:0,surfC:new Float64Array(15),surfSL:new Float64Array(12),surfSR:new Float64Array(12),surfFlushed:true};
+this._s8u={subLpL:0,subLpR:0,subEnv:0,subLpA:pHz(54),exc2C:mkLpQ(148,.85),exc2S:new Float64Array(2),xDispEnv:0,vbBpC:mkBpQ(155,1.15),vbBpS:new Float64Array(2),loSideLp:0,loSideLpA:pHz(118),breathSm:0,aBrAtk:0,aBrRel:0,actElevSm:0,wBassWide:null,wSideAsw:null,psi:null,erBufL:new Float32Array(erLen),erBufR:new Float32Array(erLen),erMask:erLen-1,erW:0,erDirty:false,resPan:0,erPanSm:0,aErPan:pS(.004),panB0:0,panB1:0,panB2:0,erPan0Sm:0,erPan1Sm:0,erPan2Sm:0,erLp1C:mkLr2(1530,false),erHp1C:mkLr2(1530,true),erLp2C:mkLr2(3800,false),erHp2C:mkLr2(3800,true),erLp1S:new Float64Array(2),erHp1S:new Float64Array(2),erLp2S:new Float64Array(2),erHp2S:new Float64Array(2),cohObj:0,cohObjSm:0,aCohObj:pS(.006),lastFdnIn:0,lastDomeL:0,lastDomeR:0,erCLpL:0,erCLpR:0,erCLpA:pHz(2400),vhApC:mkAp(920),vhApX:0,vhApY:0,dmApCL:mkAp(2100),dmApCR:mkAp(3400),dmApXL:0,dmApYL:0,dmApXR:0,dmApYR:0,shareAmb:1,shareGeo:1,shareMinAmb:1,shareMinGeo:1,s8uFlushed:true,roomEqFlushed:true,rEqCR:new Float64Array(45),rEqAsym:false,rEqAnyEq:false,lrGainL:1,lrGainR:1,lrDelL:0,lrDelR:0,lrDelFracL:0,lrDelFracR:0,lrThXL:0,lrThYL:0,lrThXR:0,lrThYR:0,lrDelBufL:new Float32Array(256),lrDelBufR:new Float32Array(256),lrDelW:0,surfMode:"neutral",surfCnt:0,surfC:new Float64Array(15),surfSL:new Float64Array(12),surfSR:new Float64Array(12),surfFlushed:true,hrir:null};
 this._perc={pOnF:0,pOnM:0,pOnS:0,pBodyEnv:0,pBodySigEnv:0,pSnapEnvL:0,pSnapEnvR:0,hSlowEnv:0,sSlowEnv:0,fmVolBright:0,pVocHold:0,aOnFA:pS(.0005),aOnFR:pS(.012),aOnMA:pS(.012),aOnMR:pS(.042),aOnSA:pS(.048),aOnSR:pS(.220),pBodyDec:Math.exp(-1/(.032*fs)),pSnapDec:Math.exp(-1/(.016*fs)),aSigAtk:pS(.003),aSigRel:pS(.045),aSustH:1-Math.exp(-(fs>96000?1024:fs>50000?512:256)/(fs*.260)),aVocHoldAtk:pS(.035),pVocHoldDec:Math.exp(-1/(.55*fs))};
 // 68 biquads Float64 propres (0-41 historiques inchangés + 42-53 V5 + 54-59 Boost+ + 60-62 Neural v2 Clean-Bass + 63-67 Percussions isolés isNext&&!heritage) :
 this.bqC=new Float64Array(340);this.bqS=new Float64Array(272);
@@ -591,6 +591,44 @@ else{const invB0=1/b0B;C[ci]=invB0;C[ci+1]=a1B*invB0;C[ci+2]=a2B*invB0;C[ci+3]=b
 bq(id,x){const ci=id*5,si=id*4,C=this.bqC,S=this.bqS;let y=C[ci]*x+C[ci+1]*S[si]+C[ci+2]*S[si+1]-C[ci+3]*S[si+2]-C[ci+4]*S[si+3];if(y>-1e-24&&y<1e-24)y=0;S[si+1]=S[si];S[si]=x;S[si+3]=S[si+2];S[si+2]=y;return y;}
 fastTanh(x){if(x>3)return 1;if(x<-3)return-1;const x2=x*x;return x*(27+x2)/(27+9*x2);}
 ss(a,b,x){if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t);}
+_ensureHrirBank(){
+const s8=this._s8u;if(s8.hrir)return s8.hrir;
+const fs=this.fs||48000,K=64,PI=Math.PI;
+const specs=[
+[240,.24,2400,.14,.10,0,0],
+[330,.30,1800,.19,.16,1.05,.055],
+[440,.36,1400,.24,.20,1.18,.075]
+];
+const ipsi=new Array(3),contra=new Array(3);
+for(let p=0;p<3;p++){
+const [itdUs,contraLvl,fc,cGain,pDepth,erMs,erGain]=specs[p];
+const hI=new Float64Array(K),hC=new Float64Array(K);
+const directTap=2,conchaW=2*PI*2800/fs,pinnaW=2*PI*7500/fs;
+hI[directTap]=1;
+for(let k=1;k<24;k++){
+const tap=directTap+k;
+if(tap<K)hI[tap]+=cGain*.28*Math.exp(-k/(fs*.00032))*Math.cos(conchaW*k)-pDepth*.24*Math.exp(-k/(fs*.00018))*Math.cos(pinnaW*k);
+}
+const itdS=Math.max(2,Math.min(K-20,itdUs*1e-6*fs)),baseDelay=directTap+itdS;
+const lpPole=Math.exp(-2*PI*fc/fs);let lpS=0;
+for(let k=0;k<K;k++){
+const d=k-baseDelay;
+const sinc=Math.abs(d)<1e-6?1:(Math.abs(d)<=6?(.5*(1+Math.cos(PI*d/6))*(Math.sin(PI*d)/(PI*d))):0);
+lpS=(1-lpPole)*sinc+lpPole*lpS;
+hC[k]=contraLvl*lpS;
+}
+if(erMs>0&&erGain>0){
+const refTap=Math.max(8,Math.min(K-6,Math.floor(directTap+erMs*1e-3*fs)));
+hI[refTap]+=erGain*.45;hC[refTap+2]-=erGain*.55;hC[refTap+3]-=erGain*.25;
+}
+for(let k=K-6;k<K;k++){const fade=.5*(1+Math.cos(PI*(k-(K-6))/6));hI[k]*=fade;hC[k]*=fade;}
+let sum=0;for(let k=0;k<K;k++)sum+=hI[k]+hC[k];
+if(Math.abs(sum)>1e-6){const inv=1/sum;for(let k=0;k<K;k++){hI[k]*=inv;hC[k]*=inv;}}
+ipsi[p]=hI;contra[p]=hC;
+}
+s8.hrir={ipsi,contra,ringL:new Float64Array(K),ringR:new Float64Array(K),w:0,dirty:false};
+return s8.hrir;
+}
 _resetStreamProfiler(hard){
 this.sfConf=0;this.sfActiveSec=0;this.sfLufsSlow=-18;this.sfLufsMin=-18;this.sfLufsMax=-18;this.sfCrestSlow=11;this.sfPeakSlow=0;this.sfWidthSlow=.28;this.sfWidthObs=0;this.sfVocBrightSlow=.32;this.sfVocMaskSlow=.5;this.sfVocObs=0;this.sfNsVocSlow=0;this.sfHarshSlow=.08;
 if(hard){this.sfMacroGainDb=0;this.sfVoiceLift=0;this.sfVoiceDark=0;this.sfHarshAssist=0;this.sfWidthBoost=0;this.sfDynLift=0;this.sfResetRem=0;this.sfTrimLin=1;this.musicPureScore=0;this.sbMusicScore=0;this.stageBloom=0;this.abLufsMacro=-48;this.abLufsPhrase=-48;this.bgMaskNeed=0;}
@@ -654,7 +692,7 @@ const effCalOffS=calOffS+(this.s8uCalEnabled?(isLand?15e-6:11e-6):0);
 const dtL=(t01-t00)+effCalOffS,dtR=(t10-t11)+effCalOffS;
 const causalL=this.ss(-5e-6,25e-6,dtL),causalR=this.ss(-5e-6,25e-6,dtR);
 const calOffL=effCalOffS+Math.max(0,15e-6-dtL),calOffR=effCalOffS+Math.max(0,15e-6-dtR);
-const fHiS=isLand?1480:1280,fHiE=isLand?2050:1900,regLo=isLand?.125:.085,isSym=Math.abs(hx)<1e-4;
+const fHiS=isLand?1465:1280,fHiE=isLand?2000:1900,regLo=isLand?.125:.085,isSym=Math.abs(hx)<1e-4;
 let trig=TraverseeImmersionWorklet._sdTrig;
 if(!trig){const cT=new Float64Array(M),sT=new Float64Array(M);for(let i=0;i<M;i++){const ang=twoPi*i*invM;cT[i]=Math.cos(ang);sT[i]=Math.sin(ang);}trig={c:cT,s:sT};TraverseeImmersionWorklet._sdTrig=trig;}
 const cosT=trig.c,sinT=trig.s;
@@ -673,7 +711,7 @@ const rRe=(hXr*hDr+hXi*hDi)/q,rIm=(hXi*hDr-hXr*hDi)/q;
 const aRe=.5*(1-rRe),aIm=-.5*rIm,a2=aRe*aRe+aIm*aIm;
 const wLoIn=this.ss(245,390,f),wHiOut=this.ss(fHiS,fHiE,f),wSep=caus*wLoIn*(1-wHiOut);
 const wReg=.0020*wSep+regLo*(1-this.ss(230,660,f))+.24*(1-wLoIn)+.72*wHiOut;
-const wCol=.009*wSep+.62*this.ss(1850,2350,f);
+const wCol=.009*wSep+.85*this.ss(1750,2220,f);
 const mAk=mult*((wSep+wCol)*a2+wReg);
 const mBr=mult*wSep*(aRe*rRe+aIm*rIm),mBi=mult*wSep*(aRe*rIm-aIm*rRe);
 for(let n=0,idx=0;n<K;n++,idx=(idx+k)&255){
@@ -1933,31 +1971,32 @@ const v66BinW=Math.max(spK,.65*dlgAny);
 gc*=1+v66BinW*gV66PresMul*wV66Pres[k]+gS8uShieldMul*wS8uComp[k]+hrtfConchaGain*spK*wHrtfConcha[k];
 if(breathTrim>1e-3){gc*=1-breathTrim*(.42*wPres[k]+.85*this.wVocDetail[k]+.78*wAir[k]);}
 }
-let irmV=0,irmX=0,irmM=0,irmA=0,bvK=0,bxK=0,bmK=0,baK=0;
+let irmV=0,irmVConf=0,irmX=0,irmM=0,irmA=0,bvK=0,bxK=0,bmK=0,baK=0;
 if(nsIrmOn){
 const nb=nsBB[k];
 if(nb>=0){
 if(useSpecIfft){bvK=nsBinV[k];bxK=nsBinX[k];bmK=nsBinM[k];baK=nsBinA[k];}
 else{bvK=nsBV[nb];bxK=nsBX[nb];bmK=nsBM[nb];baK=nsBA[nb];}
-const vRaw=bvK-.35*bmK-.25*bxK-.25*baK;if(vRaw>0){const vMaskBg=this.ss(.05,.26,bxK+bmK+baK);irmV=vRaw*vMaskBg*spK*wVoc[k];}
+const vRaw=bvK-.35*bmK-.25*bxK-.25*baK;if(vRaw>0){const bgSum=bxK+bmK+baK,vMaskBg=this.ss(.05,.26,bgSum);irmV=vRaw*vMaskBg*spK*wVoc[k];if(isNext&&!this.heritage&&spk>.5)irmVConf=this.ss(.25,.60,bvK)*this.ss(.22,.55,bgSum)*nsMaskReal;}
 const fk=k*nsBinHz;
 const xRaw=fk>=nsSfxMinHz?(bxK-.45*bvK-.40*bmK):0;if(xRaw>0)irmX=xRaw*nsHotKeep*(1-.85*Math.min(1,spK*wVoc[k]*1.6));
 const mRaw=fk>=nsMusMinHz?(bmK-.75*bvK):0;if(mRaw>0){const vNot=1-Math.min(1,spK*wVoc[k]*1.8);irmM=mRaw*vNot*nsHotKeep*(1-d20Free)*(1-.55*this.cDiffUp);}
 const aRaw=fk>=nsAmbHiMinHz?(baK-.40*bvK-.45*bmK):(fk>=nsAmbLoMinHz?(baK-.65*bvK-.58*bmK):0);if(aRaw>0)irmA=aRaw*(1-Math.min(1,spK*wVoc[k]*1.4))*nsAmbKeep;
 }
 }
-if(irmV>0)gc*=1+(this.heritage?.28:.24)*irmV*nsVocConG;
+if(irmV>0)gc*=1+(this.heritage?.28:(.24+.14*irmVConf))*irmV*nsVocConG;
 if(nsDemaskSpk>1e-4&&wDemask1650[k]>1e-4)gc*=1+nsDemaskSpk*Math.max(spK,.55*nsDlgSupport)*wDemask1650[k];
 if(gc<.50)gc=.50;else if(gc>gcMax)gc=gcMax;
 const vocMaskK=isNext?this.wVocMask[k]:1;
 const tfDlgPrio=useDlgPrio?Math.min(1,dlgAny*speechPrior[k]*(.35+.65*this.ss(.10,.48,spK))*1.20)*vocMaskK:0;
 const bDkAmb=bDk*vocMaskK;
 const mudCarve=vBassBoost>0?Math.min(.22,.24*vBassBoost*spChest*(wChest[k]+.85*wLowMid[k])):0;
-let gp=macroBreath*hissAtt*calmPanCut*(1-bDkAmb*(isNext?(spk>.5&&!this.heritage?(.38-.16*loudTailG):.38):.44))*(1-mudCarve)*(1-(isNext?(spk>.5&&!this.heritage?(.28-.12*loudTailG):.28):.32)*tfDlgPrio)*(1+(0.85*gInstPres+0.85*gVolPres)*(.75*wPres[k]+.55*wFrontNear[k])+gAirA*(.32+.48*spRk)*wAir[k]-actD*(nextSpkP2?.38*hSustCut:.58*this.cHarshCut)*wHarsh[k]);
+const irmBgDip=irmVConf>0?(1-.12*irmVConf*irmV):1;
+let gp=macroBreath*hissAtt*calmPanCut*(1-bDkAmb*(isNext?(spk>.5&&!this.heritage?(.38-.16*loudTailG):.38):.44))*(1-mudCarve)*(1-(isNext?(spk>.5&&!this.heritage?(.28-.12*loudTailG):.28):.32)*tfDlgPrio)*irmBgDip*(1+(0.85*gInstPres+0.85*gVolPres)*(.75*wPres[k]+.55*wFrontNear[k])+gAirA*(.32+.48*spRk)*wAir[k]-actD*(nextSpkP2?.38*hSustCut:.58*this.cHarshCut)*wHarsh[k]);
 if(gp<gpMin)gp=gpMin;else if(gp>1.65)gp=1.65;
 const gAmbBin=isNext?(gAmbFree+(gAmb-gAmbFree)*vocMaskK):gAmb;
 const gAmbEff=1+(gAmbBin-1)*(.68+.18*this.emoCtx*(gAmbBin<1?0:1)+(.32-.18*this.emoCtx*(gAmbBin<1?0:1))*spRk);
-let ga=macroBreath*hissAtt*(gAmbEff+gCocon*(isNext&&!this.heritage&&spk>.5?.55:1)*(.40+.60*spRk)*wCoc[k]+gAirA*(.38+.62*spRk)*wAir[k]+elevUpGain*wElevUp[k]-elevDipCut*wElevDip[k]-pinnaRearCut*wPinnaFar[k]-(hrtfPinnaNotch+domeHorizNotch)*wHrtfNotch[k]-actD*(nextSpkP2?.38*hSustCut:.62*this.cHarshCut)*wHarsh[k])*(1-bDkAmb*(isNext?(spk>.5&&!this.heritage?.26:.42):.52))*(1-mudCarve)*(1-(isNext?(spk>.5&&!this.heritage?.20:.32):.44)*tfDlgPrio);
+let ga=macroBreath*hissAtt*(gAmbEff+gCocon*(isNext&&!this.heritage&&spk>.5?.55:1)*(.40+.60*spRk)*wCoc[k]+gAirA*(.38+.62*spRk)*wAir[k]+elevUpGain*wElevUp[k]-elevDipCut*wElevDip[k]-pinnaRearCut*wPinnaFar[k]-(hrtfPinnaNotch+domeHorizNotch)*wHrtfNotch[k]-actD*(nextSpkP2?.38*hSustCut:.62*this.cHarshCut)*wHarsh[k])*(1-bDkAmb*(isNext?(spk>.5&&!this.heritage?.26:.42):.52))*(1-mudCarve)*(1-(isNext?(spk>.5&&!this.heritage?.20:.32):.44)*tfDlgPrio)*(irmVConf>0?(1-.10*irmVConf*irmV):1);
 const irmABoost=(irmA>0)?(1+.12*irmA*(1-.92*ambDlgHold)):1;
 if(!isV66&&irmA>0)ga*=irmABoost;
 if(ga<gaMin)ga=gaMin;else if(ga>2.50)ga=2.50;
@@ -1988,8 +2027,8 @@ const mD20Trim=1-(isNext?((this.heritage?.05:.02)+.06*sfWidthBoost):.14)*d20Free
 const spForm=isNext?(this.ss(.20,.62,spK)*wVoc[k]):(spK*wVoc[k]);
 const mNoiseRecess=isNext?(1-(this.heritage?.12:.05)*(1-this.ss(.08,.28,spK))*vocStrictGate):1;
 const mVocRec=(1+(isNext?.16:.32)*cPlane*gVocLift*spForm*dlgAny)*mNoiseRecess;
-const irmBleedCut=irmV>0?(1-.18*irmV*dlgAny):1;
-const irmSideBleedCut=irmV>0?(isNext?(1-.12*irmV*dlgAny*wVoc[k]):irmBleedCut):1;
+const irmBleedCut=irmV>0?(1-(.18+.10*irmVConf)*irmV*dlgAny):1;
+const irmSideBleedCut=irmV>0?(isNext?(1-(.12+.08*irmVConf)*irmV*dlgAny*wVoc[k]):irmBleedCut):1;
 const irmSfxCenterCut=irmX>0?(1-(this.heritage?.14:.04)*irmX*(1-Math.min(1,spK*wVoc[k]*1.6))):1;
 const musBedRich=Math.max(this._orchNotPure||0,this.ss(.02,.12,this.cDiffUp));
 const musBedLift=(isNext&&!this.heritage&&spk>.5)?actD*sigFloorGate*musBedRich*Math.max(this.stemMusic,this.musicPureScore,this.sbMusicScore,scMus*(1-.85*this.stemVoice))*(1-.75*this.stemVoice*(1-this.stemMusic)):0;
@@ -2580,7 +2619,8 @@ let fdnFeed=auxS;
 const sp=this._sp;
 if(this.calMode>=2&&spkMix>1e-4){
 const fdnSpecBlend=useDirEr?Math.max(sp.fdnSpecBlend,.45*s8Sp.cohObjSm*(1-this.musicPureScore)):sp.fdnSpecBlend;
-const fdnDiffGate=useDirEr?(1-.74*s8Sp.cohObjSm*(1-.55*Math.max(this.musicPureScore,this.stemAmb))):1;
+const trLockRaw=this.pAtt>this.tdA?this.pAtt:this.tdA,trLock=useDirEr?(1-.62*(trLockRaw>1?1:trLockRaw)):1;
+const fdnDiffGate=useDirEr?((1-.74*s8Sp.cohObjSm*(1-.55*Math.max(this.musicPureScore,this.stemAmb)))*trLock):1;
 fdnFeed=(auxS*(1-fdnSpecBlend)+auxAmb*fdnSpecBlend)*sp.fdnDryVocKeep*fdnDiffGate;
 }
 s8Sp.lastFdnIn=fdnFeed;
@@ -2748,7 +2788,8 @@ const domeBlauert=(spkNextP&&!this.heritage)?.72:.58;
 dHpL+=domeBlauert*(this.domeElevTopL-this.domeElevLoL)-.22*(dHpL-this.domeElevTopL);
 dHpR+=domeBlauert*(this.domeElevTopR-this.domeElevLoR)-.22*(dHpR-this.domeElevTopR);
 }
-const domeDiffGate=useDirEr?(1-.72*s8Sp.cohObjSm*(1-.55*this.stemAmb)):1;
+const trLockD=this.pAtt>this.tdA?this.pAtt:this.tdA;
+const domeDiffGate=useDirEr?((1-.72*s8Sp.cohObjSm*(1-.55*this.stemAmb))*(1-.60*(trLockD>1?1:trLockD))):1;
 domeSigL=this.gDome*domeDiffGate*dHpL;domeSigR=this.gDome*domeDiffGate*dHpR;
 s8Sp.lastDomeL=domeSigL;s8Sp.lastDomeR=domeSigR;
 }else{s8Sp.lastDomeL=0;s8Sp.lastDomeR=0;if(s8Sp.dmApXL||s8Sp.dmApXR){s8Sp.dmApXL*=.96;s8Sp.dmApYL*=.96;s8Sp.dmApXR*=.96;s8Sp.dmApYR*=.96;}}
@@ -3004,14 +3045,26 @@ this.xfMidLpL+=this.xfMidLpA*(xfdL-this.xfMidLpL);this.xfMidLpR+=this.xfMidLpA*(
 const conchaL=this.bq(25,xfdL),conchaR=this.bq(26,xfdR);
 const ildMid=pIdx===1?.35:pIdx===2?.42:.26;
 const pinnaPin=pIdx===2?.24:pIdx===1?.20:.16;
-hiL+=this.gXfeed*((this.xfLpR-this.xfLpL)+ildMid*(this.xfMidLpR-this.xfMidLpL))+hpMix*pinnaPin*(conchaL-.35*conchaR);
-hiR+=this.gXfeed*((this.xfLpL-this.xfLpR)+ildMid*(this.xfMidLpL-this.xfMidLpR))+hpMix*pinnaPin*(conchaR-.35*conchaL);
+let hrDL=0,hrDR=0,xfLegacyKeep=1;
+if(!this.heritage){
+const hb=this._ensureHrirBank(),hw=hb.w,rL=hb.ringL,rR=hb.ringR,hIdx=pIdx===0?0:pIdx===2?2:1,hI=hb.ipsi[hIdx],hC=hb.contra[hIdx];
+rL[hw]=hiL;rR[hw]=hiR;hb.dirty=true;
+let accL=0,accR=0;const k1=hw+1;let k=0;
+for(;k<k1;k++){const sL=rL[hw-k],sR=rR[hw-k],wi=hI[k],wc=hC[k];accL+=wi*sL+wc*sR;accR+=wi*sR+wc*sL;}
+for(const off=64+hw;k<64;k++){const sL=rL[off-k],sR=rR[off-k],wi=hI[k],wc=hC[k];accL+=wi*sL+wc*sR;accR+=wi*sR+wc*sL;}
+hb.w=(hw+1)&63;
+const hBlend=this.gXfeed*3.1>1?1:this.gXfeed*3.1;
+hrDL=hBlend*(accL-hiL);hrDR=hBlend*(accR-hiR);
+xfLegacyKeep=1-.70*hBlend;
+}
+hiL+=hrDL+xfLegacyKeep*this.gXfeed*((this.xfLpR-this.xfLpL)+ildMid*(this.xfMidLpR-this.xfMidLpL))+hpMix*pinnaPin*(conchaL-.35*conchaR);
+hiR+=hrDR+xfLegacyKeep*this.gXfeed*((this.xfLpL-this.xfLpR)+ildMid*(this.xfMidLpL-this.xfMidLpR))+hpMix*pinnaPin*(conchaR-.35*conchaL);
 }else{
 const xfdL=this.xfBufL[(this.xfW-xfTap)&xfMask],xfdR=this.xfBufR[(this.xfW-xfTap)&xfMask];this.xfW=(this.xfW+1)&xfMask;
 this.xfLpL+=xfLpA*(xfdL-this.xfLpL);this.xfLpR+=xfLpA*(xfdR-this.xfLpR);
 hiL+=this.gXfeed*(this.xfLpR-this.xfLpL);hiR+=this.gXfeed*(this.xfLpL-this.xfLpR);
 }
-}
+}else if(this._s8u.hrir&&this._s8u.hrir.dirty){const hb=this._s8u.hrir;hb.ringL.fill(0);hb.ringR.fill(0);hb.w=0;hb.dirty=false;}
 if(this.wVoi>.01){const nM=1+this.wVoi*this.activeDrive*(this.nightGain-1);hiL*=nM;hiR*=nM;loL*=nM;loR*=nM;this._loL=loL;this._loR=loR;}
 const hiCeil=hiBusDynCeil,hiPk=Math.max(Math.abs(hiL),Math.abs(hiR)),hiTgt=hiPk>hiCeil?hiCeil/hiPk:1;
 if(hiTgt<this.limHi)this.limHi=hiTgt;else this.limHi+=this.aLimHiR*(hiTgt-this.limHi);
@@ -3052,16 +3105,17 @@ const xDispA=xDisp<0?-xDisp:xDisp;
 s8.xDispEnv+=(xDispA>s8.xDispEnv?this.aExcAtk:this.aExcRel)*(xDispA-s8.xDispEnv);
 const s8uVolDrive=.35+.65*this.ss(.35,.80,this.volS);
 const s8uInfraW=this.ss(.028,.085,this.excEnv);
-const xDispAssist=.16*this.ss(.24,.52,s8.xDispEnv)*this.ss(.04,.16,s8.subEnv);
-const s8uSubCut=Math.min(.62,(.28*this.ss(.16,.34,s8.subEnv)+.24*s8uInfraW*this.ss(.05,.18,s8.subEnv)+xDispAssist)*s8uVolDrive);
+const xDispAssist=.20*this.ss(.22,.50,s8.xDispEnv)*this.ss(.04,.16,s8.subEnv);
+const s8uSubCut=Math.min(.62,(.24*this.ss(.16,.34,s8.subEnv)+.24*s8uInfraW*this.ss(.05,.18,s8.subEnv)+xDispAssist)*s8uVolDrive);
 if(s8uSubCut>1e-4){
 const cutL=s8uSubCut*s8.subLpL,cutR=s8uSubCut*s8.subLpR;
 yL-=cutL;yR-=cutR;
-const vbG=.38*this._sp.vbVocOff*this._sp.vbHotEase*(1-.50*(this.barGuardSm||0));
+const nsBassDeStack=1-.55*Math.min(1,this.nsBassClean||0);
+const vbG=.38*nsBassDeStack*this._sp.vbVocOff*this._sp.vbHotEase*(1-.50*(this.barGuardSm||0));
 if(vbG>1e-3){
 const cutM=.5*(cutL+cutR),nEnv=s8.subEnv>.02?s8.subEnv:.02;
 let u=cutM/nEnv;if(u>1.5)u=1.5;else if(u<-1.5)u=-1.5;
-const hRaw=(.68*(u*u-.45)+.32*(u*u*u-.75*u))*nEnv;
+const hRaw=(.68*(u*u-.50)+.32*(u*u*u-.75*u))*nEnv;
 const vc=s8.vbBpC,vs=s8.vbBpS;
 let vbOut=vc[0]*hRaw+vs[0];vs[0]=vc[1]*hRaw-vc[3]*vbOut+vs[1];vs[1]=vc[2]*hRaw-vc[4]*vbOut;
 if(vbOut>-1e-24&&vbOut<1e-24)vbOut=0;
@@ -3415,14 +3469,14 @@ const lookId=Math.max(0,Math.min(5,Math.round(this._gp(P,"lookMode",0))));
 const tFan=lookId===1?1:0,tAct=lookId===2?1:0,tEmo=lookId===3?1:0,tVoi=lookId===4?1:0,tCon=lookId===5?1:0;
 if(!this.inited){this.inited=true;this.immS=pImm;this.voiceS=pVoice;this.bloomS=pBloom;this.reflS=pRefl;this.subS=pSub;this.spkMix=pSpk;this.d20Mix=pD20;this.volS=pVol;this.wFan=tFan;this.wAct=tAct;this.wEmo=tEmo;this.wVoi=tVoi;this.wCon=tCon;this.activeDrive=(pImm+pVoice+pBloom+pRefl+pSub)>0?1:0;}
 if(this.refBypass||(pImm+pVoice+pBloom+pRefl+pSub===0&&this.immS+this.voiceS+this.bloomS+this.reflS+this.subS<1e-6)){
-if(!this.byp){this.byp=true;this.cutHops=this.cutSettle=0;this.roomSpread=this.targetSpread=0;this.tailWrite=0;this.tailHistory.fill(0);this.tailDry=this.tailDiffuse=this.mixTail=this.tailDamping=this.tailDampingSmooth=0;this.accL.fill(0);this.accR.fill(0);this.accS.fill(0);this.accW.fill(0);this.accAmb.fill(0);this.accBass.fill(0);this.vnBuf.fill(0);this.vocHaloBuf.fill(0);this.vocHaloW=0;this.vocHaloHp=this.vocHaloLpL=this.vocHaloLpR=0;this.deboxEnv=this.deboxBodyEnv=this.deboxCutSm=0;this.xtcBuf.fill(0);this.xtcLoBuf.fill(0);if(this._xtcSd){this._xtcSd.buf.fill(0);this._xtcSd.hfHp1=this._xtcSd.hfHp2=this._xtcSd.hfAir=0;this._xtcSd.dirty=false;}this.xtcLoLp=this.xtcLoLpR=this.xtcSplitLp=this.xtcPresHp1=this.xtcPresHp2=this.xtcPresAir1=this.xtcPresAir2=0;this.domeElevLoL=this.domeElevLoR=this.domeElevTopL=this.domeElevTopR=0;this.fdnBuf0.fill(0);this.fdnBuf1.fill(0);this.fdnBuf2.fill(0);this.fdnBuf3.fill(0);this.tdBuf.fill(1);this.tdBufP.fill(1);this.tdBufPL.fill(1);this.tdBufPR.fill(1);this.bqS.fill(0);this.hX0.fill(0);this.hY0.fill(0);this.hX1.fill(0);this.hY1.fill(0);this.h3X0.fill(0);this.h3Y0.fill(0);this.h3X1.fill(0);this.h3Y1.fill(0);this.laBufL.fill(0);this.laBufR.fill(0);this.laRefL.fill(0);this.laRefR.fill(0);this.laTgt.fill(1);this.laHistL.fill(0);this.laHistR.fill(0);this.tpHistL.fill(0);this.tpHistR.fill(0);this.laHistW=this.tpHistW=0;this.dqHead=this.dqTail=0;this.laW=0;this.laCnt=0;this.laHold=1;this.laPrev1L=this.laPrev2L=this.laPrev1R=this.laPrev2R=0;this.grainEnv=this.grainMidEnv=this.orchGrainEnv=this.orchSideEnv=this.orchComplex=this.sbMusicScore=this.stageBloom=this.cinemaPunchEnv=this.cpSigEnv=this.sfxLoFast=this.sfxLoSlow=this.mAttFL=this.mAttSL=this.mAttEnvL=this.mAttFR=this.mAttSR=this.mAttEnvR=this.subFundEnv=this.midBassEnv=this.excEnv=this.cbExcEnv=this.cbFundEnv=this.excOutEnv=this.excLpL=this.excLpR=this.fatFastEnv=this.fatSlowEnv=this.fatShieldSm=this.fatHpFastEnv=this.fatHpSlowEnv=this.fatHpShieldSm=this.deessEnvL=this.deessEnvR=this.deessDuckL=this.deessDuckR=this.biteEnv=this.biteMidEnv=this.biteMidEnvL=this.biteMidEnvR=this.biteCutSm=this.fatDose=this.erAirLpL=this.erAirLpR=this.midEarlyLpL=this.midEarlyLpR=this.fdnAirLp=0;{const pc=this._perc;pc.pOnF=pc.pOnM=pc.pOnS=pc.pBodyEnv=pc.pBodySigEnv=pc.pSnapEnvL=pc.pSnapEnvR=pc.hSlowEnv=pc.sSlowEnv=pc.fmVolBright=pc.pVocHold=0;}this.pureRiserVeto=1;this.lastRiserVeto=1;this.fdnPreBuf.fill(0);this.fdnPreW=0;this.fdnBuf4.fill(0);this.fdnBuf5.fill(0);this.fdnBuf6.fill(0);this.fdnBuf7.fill(0);this.fdnLp0=this.fdnLp1=this.fdnLp2=this.fdnLp3=this.fdnLp4=this.fdnLp5=this.fdnLp6=this.fdnLp7=0;this.fdnDiffX1=this.fdnDiffY1=0;this.thiranS.fill(0);this.subPreP=this.subLowP=this.subPeakHist=this.subLowPeakHist=this.subLullRed=0;this.vocRichSm=0;this.s8uSL.fill(0);this.s8uSR.fill(0);this.roomEqSL.fill(0);this.roomEqSR.fill(0);{const s8=this._s8u;s8.subLpL=s8.subLpR=s8.subEnv=s8.xDispEnv=s8.loSideLp=s8.breathSm=s8.actElevSm=s8.resPan=s8.erPanSm=s8.panB0=s8.panB1=s8.panB2=s8.erPan0Sm=s8.erPan1Sm=s8.erPan2Sm=s8.cohObj=s8.cohObjSm=s8.lastFdnIn=s8.lastDomeL=s8.lastDomeR=s8.erCLpL=s8.erCLpR=s8.vhApX=s8.vhApY=s8.dmApXL=s8.dmApYL=s8.dmApXR=s8.dmApYR=s8.lrThXL=s8.lrThYL=s8.lrThXR=s8.lrThYR=0;s8.exc2S.fill(0);s8.vbBpS.fill(0);if(s8.psi)s8.psi.fill(0);s8.shareAmb=s8.shareGeo=s8.shareMinAmb=s8.shareMinGeo=1;s8.erBufL.fill(0);s8.erBufR.fill(0);s8.erLp1S.fill(0);s8.erHp1S.fill(0);s8.erLp2S.fill(0);s8.erHp2S.fill(0);s8.erW=0;s8.erDirty=false;s8.lrDelBufL.fill(0);s8.lrDelBufR.fill(0);s8.lrDelW=0;s8.surfSL.fill(0);s8.surfSR.fill(0);s8.surfFlushed=true;s8.s8uFlushed=true;s8.roomEqFlushed=true;}this.hMotion=this.hDepth=this.hImpact=0;this.hRelSm=1;this.harmBackoff=1;this.barGuardSm=0;this.sidePresEnv=0;this._resetStreamProfiler(true);this._resetNeuralStem4();this.dcOutL=0;this.dcOutR=0;this.limLo=1;this.limHi=1;this.limFin=1;this.shareLo=1;this.shareHi=1;this.diagCount=0;this.finalLimitSamples=0;if(this.port&&this.port.postMessage&&!this.refBypass)this.port.postMessage(null);}
+if(!this.byp){this.byp=true;this.cutHops=this.cutSettle=0;this.roomSpread=this.targetSpread=0;this.tailWrite=0;this.tailHistory.fill(0);this.tailDry=this.tailDiffuse=this.mixTail=this.tailDamping=this.tailDampingSmooth=0;this.accL.fill(0);this.accR.fill(0);this.accS.fill(0);this.accW.fill(0);this.accAmb.fill(0);this.accBass.fill(0);this.vnBuf.fill(0);this.vocHaloBuf.fill(0);this.vocHaloW=0;this.vocHaloHp=this.vocHaloLpL=this.vocHaloLpR=0;this.deboxEnv=this.deboxBodyEnv=this.deboxCutSm=0;this.xtcBuf.fill(0);this.xtcLoBuf.fill(0);if(this._xtcSd){this._xtcSd.buf.fill(0);this._xtcSd.hfHp1=this._xtcSd.hfHp2=this._xtcSd.hfAir=0;this._xtcSd.dirty=false;}this.xtcLoLp=this.xtcLoLpR=this.xtcSplitLp=this.xtcPresHp1=this.xtcPresHp2=this.xtcPresAir1=this.xtcPresAir2=0;this.domeElevLoL=this.domeElevLoR=this.domeElevTopL=this.domeElevTopR=0;this.fdnBuf0.fill(0);this.fdnBuf1.fill(0);this.fdnBuf2.fill(0);this.fdnBuf3.fill(0);this.tdBuf.fill(1);this.tdBufP.fill(1);this.tdBufPL.fill(1);this.tdBufPR.fill(1);this.bqS.fill(0);this.hX0.fill(0);this.hY0.fill(0);this.hX1.fill(0);this.hY1.fill(0);this.h3X0.fill(0);this.h3Y0.fill(0);this.h3X1.fill(0);this.h3Y1.fill(0);this.laBufL.fill(0);this.laBufR.fill(0);this.laRefL.fill(0);this.laRefR.fill(0);this.laTgt.fill(1);this.laHistL.fill(0);this.laHistR.fill(0);this.tpHistL.fill(0);this.tpHistR.fill(0);this.laHistW=this.tpHistW=0;this.dqHead=this.dqTail=0;this.laW=0;this.laCnt=0;this.laHold=1;this.laPrev1L=this.laPrev2L=this.laPrev1R=this.laPrev2R=0;this.grainEnv=this.grainMidEnv=this.orchGrainEnv=this.orchSideEnv=this.orchComplex=this.sbMusicScore=this.stageBloom=this.cinemaPunchEnv=this.cpSigEnv=this.sfxLoFast=this.sfxLoSlow=this.mAttFL=this.mAttSL=this.mAttEnvL=this.mAttFR=this.mAttSR=this.mAttEnvR=this.subFundEnv=this.midBassEnv=this.excEnv=this.cbExcEnv=this.cbFundEnv=this.excOutEnv=this.excLpL=this.excLpR=this.fatFastEnv=this.fatSlowEnv=this.fatShieldSm=this.fatHpFastEnv=this.fatHpSlowEnv=this.fatHpShieldSm=this.deessEnvL=this.deessEnvR=this.deessDuckL=this.deessDuckR=this.biteEnv=this.biteMidEnv=this.biteMidEnvL=this.biteMidEnvR=this.biteCutSm=this.fatDose=this.erAirLpL=this.erAirLpR=this.midEarlyLpL=this.midEarlyLpR=this.fdnAirLp=0;{const pc=this._perc;pc.pOnF=pc.pOnM=pc.pOnS=pc.pBodyEnv=pc.pBodySigEnv=pc.pSnapEnvL=pc.pSnapEnvR=pc.hSlowEnv=pc.sSlowEnv=pc.fmVolBright=pc.pVocHold=0;}this.pureRiserVeto=1;this.lastRiserVeto=1;this.fdnPreBuf.fill(0);this.fdnPreW=0;this.fdnBuf4.fill(0);this.fdnBuf5.fill(0);this.fdnBuf6.fill(0);this.fdnBuf7.fill(0);this.fdnLp0=this.fdnLp1=this.fdnLp2=this.fdnLp3=this.fdnLp4=this.fdnLp5=this.fdnLp6=this.fdnLp7=0;this.fdnDiffX1=this.fdnDiffY1=0;this.thiranS.fill(0);this.subPreP=this.subLowP=this.subPeakHist=this.subLowPeakHist=this.subLullRed=0;this.vocRichSm=0;this.s8uSL.fill(0);this.s8uSR.fill(0);this.roomEqSL.fill(0);this.roomEqSR.fill(0);{const s8=this._s8u;s8.subLpL=s8.subLpR=s8.subEnv=s8.xDispEnv=s8.loSideLp=s8.breathSm=s8.actElevSm=s8.resPan=s8.erPanSm=s8.panB0=s8.panB1=s8.panB2=s8.erPan0Sm=s8.erPan1Sm=s8.erPan2Sm=s8.cohObj=s8.cohObjSm=s8.lastFdnIn=s8.lastDomeL=s8.lastDomeR=s8.erCLpL=s8.erCLpR=s8.vhApX=s8.vhApY=s8.dmApXL=s8.dmApYL=s8.dmApXR=s8.dmApYR=s8.lrThXL=s8.lrThYL=s8.lrThXR=s8.lrThYR=0;s8.exc2S.fill(0);s8.vbBpS.fill(0);if(s8.psi)s8.psi.fill(0);s8.shareAmb=s8.shareGeo=s8.shareMinAmb=s8.shareMinGeo=1;s8.erBufL.fill(0);s8.erBufR.fill(0);s8.erLp1S.fill(0);s8.erHp1S.fill(0);s8.erLp2S.fill(0);s8.erHp2S.fill(0);s8.erW=0;s8.erDirty=false;s8.lrDelBufL.fill(0);s8.lrDelBufR.fill(0);s8.lrDelW=0;s8.surfSL.fill(0);s8.surfSR.fill(0);s8.surfFlushed=true;s8.s8uFlushed=true;s8.roomEqFlushed=true;if(s8.hrir){s8.hrir.ringL.fill(0);s8.hrir.ringR.fill(0);s8.hrir.w=0;s8.hrir.dirty=false;}}this.hMotion=this.hDepth=this.hImpact=0;this.hRelSm=1;this.harmBackoff=1;this.barGuardSm=0;this.sidePresEnv=0;this._resetStreamProfiler(true);this._resetNeuralStem4();this.dcOutL=0;this.dcOutR=0;this.limLo=1;this.limHi=1;this.limFin=1;this.shareLo=1;this.shareHi=1;this.diagCount=0;this.finalLimitSamples=0;if(this.port&&this.port.postMessage&&!this.refBypass)this.port.postMessage(null);}
 for(let i=0;i<n;i++){const a0=inL[i],b0=inR[i],a=a0===a0&&a0>-32&&a0<32?a0:0,b=b0===b0&&b0>-32&&b0<32?b0:0;const write=this.inW;outL[i]=this.inL[write];outR[i]=this.inR[write];this.inL[write]=a;this.inR[write]=b;this.inW=(write+1)&this.vfNM;}
 return true;
 }
 this.byp=false;
 let blkPk=0;for(let k=0;k<n;k++){const a=inL[k],b=inR[k],aa=a<0?-a:a,bb=b<0?-b:b;if(aa>blkPk)blkPk=aa;if(bb>blkPk)blkPk=bb;}
 if(this.heritage||(this.useStreamAdapt&&this.calMode===2)){this.sfPeakSlow+=(blkPk>this.sfPeakSlow?this.aSfPkAtk:this.aSfPkRel)*(blkPk-this.sfPeakSlow);}
-if(blkPk<1e-6){this.idleSamples+=n;this.wasDeepSilence=true;if(this.idleSamples>this.idleLimit&&Math.abs(this.vnAirL)+Math.abs(this.vnAirR)+Math.abs(this.rearLp)+Math.abs(this.rearLpR)+Math.abs(this.domeLpL)+Math.abs(this.domeLpR)+Math.abs(this.dcOutL)+Math.abs(this.dcOutR)<1e-7){if(!this.idleCleared){this.idleCleared=true;this.inL.fill(0);this.inR.fill(0);this.accL.fill(0);this.accR.fill(0);this.accS.fill(0);this.accW.fill(0);this.accAmb.fill(0);this.accBass.fill(0);this.vnBuf.fill(0);this.vocHaloBuf.fill(0);this.vocHaloW=0;this.vocHaloHp=this.vocHaloLpL=this.vocHaloLpR=0;this.deboxEnv=this.deboxBodyEnv=this.deboxCutSm=0;this.xtcBuf.fill(0);this.xtcLoBuf.fill(0);if(this._xtcSd){this._xtcSd.buf.fill(0);this._xtcSd.hfHp1=this._xtcSd.hfHp2=this._xtcSd.hfAir=0;this._xtcSd.dirty=false;}this.xfBufL.fill(0);this.xfBufR.fill(0);this.fdnBuf0.fill(0);this.fdnBuf1.fill(0);this.fdnBuf2.fill(0);this.fdnBuf3.fill(0);this.bqS.fill(0);this.hX0.fill(0);this.hY0.fill(0);this.hX1.fill(0);this.hY1.fill(0);this.h3X0.fill(0);this.h3Y0.fill(0);this.h3X1.fill(0);this.h3Y1.fill(0);this.laBufL.fill(0);this.laBufR.fill(0);this.laRefL.fill(0);this.laRefR.fill(0);this.laTgt.fill(1);this.laHistL.fill(0);this.laHistR.fill(0);this.tpHistL.fill(0);this.tpHistR.fill(0);this.laHistW=this.tpHistW=0;this.dqHead=this.dqTail=0;this.laW=0;this.laCnt=0;this.laHold=1;this.s8uSL.fill(0);this.s8uSR.fill(0);this.roomEqSL.fill(0);this.roomEqSR.fill(0);{const s8=this._s8u;s8.subLpL=s8.subLpR=s8.subEnv=s8.xDispEnv=s8.loSideLp=s8.breathSm=s8.actElevSm=s8.resPan=s8.erPanSm=s8.panB0=s8.panB1=s8.panB2=s8.erPan0Sm=s8.erPan1Sm=s8.erPan2Sm=s8.cohObj=s8.cohObjSm=s8.lastFdnIn=s8.lastDomeL=s8.lastDomeR=s8.erCLpL=s8.erCLpR=s8.vhApX=s8.vhApY=s8.dmApXL=s8.dmApYL=s8.dmApXR=s8.dmApYR=s8.lrThXL=s8.lrThYL=s8.lrThXR=s8.lrThYR=0;s8.exc2S.fill(0);s8.vbBpS.fill(0);if(s8.psi)s8.psi.fill(0);s8.shareAmb=s8.shareGeo=s8.shareMinAmb=s8.shareMinGeo=1;s8.erBufL.fill(0);s8.erBufR.fill(0);s8.erLp1S.fill(0);s8.erHp1S.fill(0);s8.erLp2S.fill(0);s8.erHp2S.fill(0);s8.erW=0;s8.erDirty=false;s8.lrDelBufL.fill(0);s8.lrDelBufR.fill(0);s8.lrDelW=0;s8.surfSL.fill(0);s8.surfSR.fill(0);s8.surfFlushed=true;s8.s8uFlushed=true;s8.roomEqFlushed=true;}this.tdBuf.fill(1);this.tdBufP.fill(1);this.tdBufPL.fill(1);this.tdBufPR.fill(1);this.dcOutL=this.dcOutR=0;this.vnAirL=this.vnAirR=this.rearLp=this.rearLpR=this.domeLpL=this.domeLpR=this.domeElevLoL=this.domeElevLoR=this.domeElevTopL=this.domeElevTopR=this.xtcLp=this.xtcLpR=this.xtcLoLp=this.xtcLoLpR=this.xtcSplitLp=this.xtcPresHp1=this.xtcPresHp2=this.xtcPresAir1=this.xtcPresAir2=this.xfLpL=this.xfLpR=this.xfMidLpL=this.xfMidLpR=this.erAirLpL=this.erAirLpR=0;this.grainEnv=this.grainMidEnv=this.orchGrainEnv=this.orchSideEnv=this.orchComplex=this.sbMusicScore=this.stageBloom=this.cinemaPunchEnv=this.cpSigEnv=this.sfxLoFast=this.sfxLoSlow=this.mAttFL=this.mAttSL=this.mAttEnvL=this.mAttFR=this.mAttSR=this.mAttEnvR=this.subFundEnv=this.midBassEnv=this.excEnv=this.cbExcEnv=this.cbFundEnv=this.excOutEnv=this.excLpL=this.excLpR=this.fatFastEnv=this.fatSlowEnv=this.fatShieldSm=this.fatHpFastEnv=this.fatHpSlowEnv=this.fatHpShieldSm=this.deessEnvL=this.deessEnvR=this.deessDuckL=this.deessDuckR=this.biteEnv=this.biteMidEnv=this.biteMidEnvL=this.biteMidEnvR=this.biteCutSm=this.fatDose=this.midEarlyLpL=this.midEarlyLpR=this.fdnAirLp=0;{const pc=this._perc;pc.pOnF=pc.pOnM=pc.pOnS=pc.pBodyEnv=pc.pBodySigEnv=pc.pSnapEnvL=pc.pSnapEnvR=pc.hSlowEnv=pc.sSlowEnv=pc.fmVolBright=pc.pVocHold=0;}this.pureRiserVeto=1;this.lastRiserVeto=1;this.fdnPreBuf.fill(0);this.fdnPreW=0;this.fdnBuf4.fill(0);this.fdnBuf5.fill(0);this.fdnBuf6.fill(0);this.fdnBuf7.fill(0);this.subPreP=this.subLowP=this.subPeakHist=this.subLowPeakHist=this.subLullRed=0;this.vocRichSm=0;this.softVocLiftDb=0;this.abQuietRelief=0;this.abLufsMacro=-48;this.abLufsPhrase=-48;this.bgMaskNeed=0;this.hMotion=this.hDepth=this.hImpact=0;this.hRelSm=1;this.harmBackoff=1;this.barGuardSm=0;this.sidePresEnv=0;this._resetStreamProfiler(true);this._resetNeuralStem4();this.fdnLp0=this.fdnLp1=this.fdnLp2=this.fdnLp3=this.fdnLp4=this.fdnLp5=this.fdnLp6=this.fdnLp7=0;this.fdnDiffX1=this.fdnDiffY1=0;this.thiranS.fill(0);this.pLpL=this.pEnvFL=this.pEnvSL=this.pAttL=this.pLpR=this.pEnvFR=this.pEnvSR=this.pAttR=0;this.apB1X=this.apB1Y=this.apB2X=this.apB2Y=this.apTVX=this.apTVY=0;this.limLo=this.limHi=this.limFin=1;this.shareLo=this.shareHi=1;}outL.fill(0);outR.fill(0);return true;}}else{this.idleSamples=0;if(this.idleCleared){this.idleCleared=false;this.wakeFadeArm=true;this.wakeFadeRem=this.wakeFadeLen;this.wakeTrSamples=this.wakeTrLen;this.tdS=Math.max(this.tdS,.018);this.tdB=Math.max(this.tdB,.025);this.tdM=Math.max(this.tdM,.018);this.tdF=Math.max(this.tdF,.018);this.pS=Math.max(this.pS,.018);this.pEnvSL=Math.max(this.pEnvSL,.014);this.pEnvSR=Math.max(this.pEnvSR,.014);this.bS=Math.max(this.bS,.018);this.bM=Math.max(this.bM,.018);this.hfEnvS=Math.max(this.hfEnvS,.018);this.tdA=0;this.pAtt=0;this.pAttL=0;this.pAttR=0;this.bAtt=0;{const pc=this._perc;pc.pOnS=Math.max(pc.pOnS,.012);pc.pOnM=Math.max(pc.pOnM,.012);pc.pOnF=Math.max(pc.pOnF,.012);pc.pBodyEnv=0;pc.pSnapEnvL=0;pc.pSnapEnvR=0;}this.subPreP=this.subLowP=this.subPeakHist=this.subLowPeakHist=this.subLullRed=0;this.hMotion=this.hDepth=this.hImpact=0;this.hRelSm=1;this._resetStreamProfiler(true);this.inPwrSlow=Math.max(this.inPwrSlow,1e-4);}}
+if(blkPk<1e-6){this.idleSamples+=n;this.wasDeepSilence=true;if(this.idleSamples>this.idleLimit&&Math.abs(this.vnAirL)+Math.abs(this.vnAirR)+Math.abs(this.rearLp)+Math.abs(this.rearLpR)+Math.abs(this.domeLpL)+Math.abs(this.domeLpR)+Math.abs(this.dcOutL)+Math.abs(this.dcOutR)<1e-7){if(!this.idleCleared){this.idleCleared=true;this.inL.fill(0);this.inR.fill(0);this.accL.fill(0);this.accR.fill(0);this.accS.fill(0);this.accW.fill(0);this.accAmb.fill(0);this.accBass.fill(0);this.vnBuf.fill(0);this.vocHaloBuf.fill(0);this.vocHaloW=0;this.vocHaloHp=this.vocHaloLpL=this.vocHaloLpR=0;this.deboxEnv=this.deboxBodyEnv=this.deboxCutSm=0;this.xtcBuf.fill(0);this.xtcLoBuf.fill(0);if(this._xtcSd){this._xtcSd.buf.fill(0);this._xtcSd.hfHp1=this._xtcSd.hfHp2=this._xtcSd.hfAir=0;this._xtcSd.dirty=false;}this.xfBufL.fill(0);this.xfBufR.fill(0);this.fdnBuf0.fill(0);this.fdnBuf1.fill(0);this.fdnBuf2.fill(0);this.fdnBuf3.fill(0);this.bqS.fill(0);this.hX0.fill(0);this.hY0.fill(0);this.hX1.fill(0);this.hY1.fill(0);this.h3X0.fill(0);this.h3Y0.fill(0);this.h3X1.fill(0);this.h3Y1.fill(0);this.laBufL.fill(0);this.laBufR.fill(0);this.laRefL.fill(0);this.laRefR.fill(0);this.laTgt.fill(1);this.laHistL.fill(0);this.laHistR.fill(0);this.tpHistL.fill(0);this.tpHistR.fill(0);this.laHistW=this.tpHistW=0;this.dqHead=this.dqTail=0;this.laW=0;this.laCnt=0;this.laHold=1;this.s8uSL.fill(0);this.s8uSR.fill(0);this.roomEqSL.fill(0);this.roomEqSR.fill(0);{const s8=this._s8u;s8.subLpL=s8.subLpR=s8.subEnv=s8.xDispEnv=s8.loSideLp=s8.breathSm=s8.actElevSm=s8.resPan=s8.erPanSm=s8.panB0=s8.panB1=s8.panB2=s8.erPan0Sm=s8.erPan1Sm=s8.erPan2Sm=s8.cohObj=s8.cohObjSm=s8.lastFdnIn=s8.lastDomeL=s8.lastDomeR=s8.erCLpL=s8.erCLpR=s8.vhApX=s8.vhApY=s8.dmApXL=s8.dmApYL=s8.dmApXR=s8.dmApYR=s8.lrThXL=s8.lrThYL=s8.lrThXR=s8.lrThYR=0;s8.exc2S.fill(0);s8.vbBpS.fill(0);if(s8.psi)s8.psi.fill(0);s8.shareAmb=s8.shareGeo=s8.shareMinAmb=s8.shareMinGeo=1;s8.erBufL.fill(0);s8.erBufR.fill(0);s8.erLp1S.fill(0);s8.erHp1S.fill(0);s8.erLp2S.fill(0);s8.erHp2S.fill(0);s8.erW=0;s8.erDirty=false;s8.lrDelBufL.fill(0);s8.lrDelBufR.fill(0);s8.lrDelW=0;s8.surfSL.fill(0);s8.surfSR.fill(0);s8.surfFlushed=true;s8.s8uFlushed=true;s8.roomEqFlushed=true;if(s8.hrir){s8.hrir.ringL.fill(0);s8.hrir.ringR.fill(0);s8.hrir.w=0;s8.hrir.dirty=false;}}this.tdBuf.fill(1);this.tdBufP.fill(1);this.tdBufPL.fill(1);this.tdBufPR.fill(1);this.dcOutL=this.dcOutR=0;this.vnAirL=this.vnAirR=this.rearLp=this.rearLpR=this.domeLpL=this.domeLpR=this.domeElevLoL=this.domeElevLoR=this.domeElevTopL=this.domeElevTopR=this.xtcLp=this.xtcLpR=this.xtcLoLp=this.xtcLoLpR=this.xtcSplitLp=this.xtcPresHp1=this.xtcPresHp2=this.xtcPresAir1=this.xtcPresAir2=this.xfLpL=this.xfLpR=this.xfMidLpL=this.xfMidLpR=this.erAirLpL=this.erAirLpR=0;this.grainEnv=this.grainMidEnv=this.orchGrainEnv=this.orchSideEnv=this.orchComplex=this.sbMusicScore=this.stageBloom=this.cinemaPunchEnv=this.cpSigEnv=this.sfxLoFast=this.sfxLoSlow=this.mAttFL=this.mAttSL=this.mAttEnvL=this.mAttFR=this.mAttSR=this.mAttEnvR=this.subFundEnv=this.midBassEnv=this.excEnv=this.cbExcEnv=this.cbFundEnv=this.excOutEnv=this.excLpL=this.excLpR=this.fatFastEnv=this.fatSlowEnv=this.fatShieldSm=this.fatHpFastEnv=this.fatHpSlowEnv=this.fatHpShieldSm=this.deessEnvL=this.deessEnvR=this.deessDuckL=this.deessDuckR=this.biteEnv=this.biteMidEnv=this.biteMidEnvL=this.biteMidEnvR=this.biteCutSm=this.fatDose=this.midEarlyLpL=this.midEarlyLpR=this.fdnAirLp=0;{const pc=this._perc;pc.pOnF=pc.pOnM=pc.pOnS=pc.pBodyEnv=pc.pBodySigEnv=pc.pSnapEnvL=pc.pSnapEnvR=pc.hSlowEnv=pc.sSlowEnv=pc.fmVolBright=pc.pVocHold=0;}this.pureRiserVeto=1;this.lastRiserVeto=1;this.fdnPreBuf.fill(0);this.fdnPreW=0;this.fdnBuf4.fill(0);this.fdnBuf5.fill(0);this.fdnBuf6.fill(0);this.fdnBuf7.fill(0);this.subPreP=this.subLowP=this.subPeakHist=this.subLowPeakHist=this.subLullRed=0;this.vocRichSm=0;this.softVocLiftDb=0;this.abQuietRelief=0;this.abLufsMacro=-48;this.abLufsPhrase=-48;this.bgMaskNeed=0;this.hMotion=this.hDepth=this.hImpact=0;this.hRelSm=1;this.harmBackoff=1;this.barGuardSm=0;this.sidePresEnv=0;this._resetStreamProfiler(true);this._resetNeuralStem4();this.fdnLp0=this.fdnLp1=this.fdnLp2=this.fdnLp3=this.fdnLp4=this.fdnLp5=this.fdnLp6=this.fdnLp7=0;this.fdnDiffX1=this.fdnDiffY1=0;this.thiranS.fill(0);this.pLpL=this.pEnvFL=this.pEnvSL=this.pAttL=this.pLpR=this.pEnvFR=this.pEnvSR=this.pAttR=0;this.apB1X=this.apB1Y=this.apB2X=this.apB2Y=this.apTVX=this.apTVY=0;this.limLo=this.limHi=this.limFin=1;this.shareLo=this.shareHi=1;}outL.fill(0);outR.fill(0);return true;}}else{this.idleSamples=0;if(this.idleCleared){this.idleCleared=false;this.wakeFadeArm=true;this.wakeFadeRem=this.wakeFadeLen;this.wakeTrSamples=this.wakeTrLen;this.tdS=Math.max(this.tdS,.018);this.tdB=Math.max(this.tdB,.025);this.tdM=Math.max(this.tdM,.018);this.tdF=Math.max(this.tdF,.018);this.pS=Math.max(this.pS,.018);this.pEnvSL=Math.max(this.pEnvSL,.014);this.pEnvSR=Math.max(this.pEnvSR,.014);this.bS=Math.max(this.bS,.018);this.bM=Math.max(this.bM,.018);this.hfEnvS=Math.max(this.hfEnvS,.018);this.tdA=0;this.pAtt=0;this.pAttL=0;this.pAttR=0;this.bAtt=0;{const pc=this._perc;pc.pOnS=Math.max(pc.pOnS,.012);pc.pOnM=Math.max(pc.pOnM,.012);pc.pOnF=Math.max(pc.pOnF,.012);pc.pBodyEnv=0;pc.pSnapEnvL=0;pc.pSnapEnvR=0;}this.subPreP=this.subLowP=this.subPeakHist=this.subLowPeakHist=this.subLullRed=0;this.hMotion=this.hDepth=this.hImpact=0;this.hRelSm=1;this._resetStreamProfiler(true);this.inPwrSlow=Math.max(this.inPwrSlow,1e-4);}}
 const ctrl=inputs[1],hasCtrl=!!(ctrl&&ctrl.length>=5&&ctrl[0]&&ctrl[1]&&ctrl[2]&&ctrl[3]&&ctrl[4]&&ctrl[0].length>=n);
 const cDepth=hasCtrl?ctrl[0]:null,cMusic=hasCtrl?ctrl[1]:null,cVoiceG=hasCtrl?ctrl[2]:null,cLat=hasCtrl?ctrl[3]:null,cShot=hasCtrl?ctrl[4]:null;
 const cCut=(hasCtrl&&ctrl.length>=6&&ctrl[5]&&ctrl[5].length>=n)?ctrl[5]:null;
