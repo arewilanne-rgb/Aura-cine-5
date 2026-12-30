@@ -1965,8 +1965,8 @@ test("36. Low-volume 15-25% lift, Night Mode, zero idle aheadDelay, designTone c
     "Expected zero-idle aheadDelay, onAheadChange callback, and designTone/eqFit caches in 04-audio-graph.js"
   );
   assert.ok(
-    graphSrc.includes("el.paused ? 1000 : 450"),
-    "Expected faster 450 ms bootTimer when playing in 04-audio-graph.js"
+    graphSrc.includes("el.paused ? 2400 : 1200") && graphSrc.includes("bootTimedOut"),
+    "Expected hardened 2400/1200 ms bootTimer with safe bootTimedOut upgrade in 04-audio-graph.js"
   );
   assert.ok(
     shieldSrc.includes("nightBtn") &&

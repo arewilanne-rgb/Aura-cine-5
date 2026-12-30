@@ -3171,16 +3171,29 @@ pico.instantiate_detection_memory = function(size)
     } else {
       // Laisse le passThrough direct sans clic ni saut de latence pendant la fin du chargement des worklets (une seule transition propre).
       loading = true;
-      var bootLimitMs = el.paused ? 1000 : 450;
+      var bootTimedOut = false;
+      var bootLimitMs = el.paused ? 2400 : 1200;
       var bootTimer = setTimeout(function () {
         if (closed || current) return;
+        bootTimedOut = true;
         loading = false;
         bootInitialBranch(workletsLoaded);
+        if (!workletsLoaded && initAdv) failed = false;
       }, bootLimitMs);
       loadWorklets().then(function (ok) {
         clearTimeout(bootTimer);
         loading = false;
         if (!ok && !advancedSelected()) envelopeUnavailable = true;
+        if (bootTimedOut && current && !closed && !solo && !retiring) {
+          if (ok && advancedSelected() && !current.advanced) {
+            failed = false;
+            switchTo(true, true);
+            if (current) chain.apply();
+          } else if (!ok && advancedSelected()) {
+            failed = true;
+          }
+          return;
+        }
         bootInitialBranch(ok);
       });
     }
