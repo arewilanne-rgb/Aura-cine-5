@@ -494,7 +494,16 @@
         var rEqArr = (Array.isArray(s.roomEq) && (s.roomEq.length === 5 || s.roomEq.length === 9))
           ? s.roomEq.map(function (v) { return isFinite(+v) ? Math.round(+v * 10) / 10 : 0; })
           : [0, 0, 0, 0, 0];
-        var rEqSig = rEqArr.join(",");
+        var rEqLArr = (Array.isArray(s.roomEqL) && (s.roomEqL.length === 5 || s.roomEqL.length === 9))
+          ? s.roomEqL.map(function (v) { return isFinite(+v) ? Math.round(+v * 10) / 10 : 0; })
+          : rEqArr;
+        var rEqRArr = (Array.isArray(s.roomEqR) && (s.roomEqR.length === 5 || s.roomEqR.length === 9))
+          ? s.roomEqR.map(function (v) { return isFinite(+v) ? Math.round(+v * 10) / 10 : 0; })
+          : rEqArr;
+        var rLrGainVal = isFinite(+s.roomLrGainDb) ? Math.max(-2.0, Math.min(2.0, Math.round(+s.roomLrGainDb * 10) / 10)) : 0;
+        var rLrDelayVal = isFinite(+s.roomLrDelayUs) ? Math.max(-1500, Math.min(1500, Math.round(+s.roomLrDelayUs * 10) / 10)) : 0;
+        var surfModeVal = (s.surfaceMode === "table" || s.surfaceMode === "bed_sofa" || s.surfaceMode === "handheld") ? s.surfaceMode : "neutral";
+        var rEqSig = rEqArr.join(",") + "|" + rEqLArr.join(",") + "|" + rEqRArr.join(",") + "|" + rLrGainVal + "|" + rLrDelayVal + "|" + surfModeVal;
         var sysDspCompatOn = !!s.sysDspCompat;
         var respModeVal = isFinite(+s.respiration) ? Math.max(0, Math.min(2, Math.round(+s.respiration))) : 1;
         var nightModeOn = !!s.nightMode;
@@ -575,7 +584,7 @@
         if (immersionNode) {
           if (immersionNode._calSig !== calSig) {
             immersionNode._calSig = calSig;
-            try { immersionNode.port.postMessage({ cal: calState, dist: distVal, spkHalf: spkHalfVal, poseX: poseXVal, xtcCalUs: xtcCalUsVal, hrtfProfile: hrtfProf, impactAttackMs: impAtkMs, impactBodyMs: impBodyMs, strictRef: strictRefOn, dolbyAssist: dAssist, hudOpen: hOpen, abMatch: abState.match, abLock: abState.lock, abExtDb: extOffsetDb, s8uCal: s8uCalOn, voiceNaturalSpk: true, landscape: isLandNow, roomEqOn: roomEqOnVal, roomEq: rEqArr, sysDspCompat: sysDspCompatOn, respiration: respModeVal, nightMode: nightModeOn, cpuQualityTier: cpuTierNow, neuralBassDepth: nBassDepthVal, neuralVoiceRemix: nVoiceRemixVal, streamAdapt: true }); } catch (e) {}
+            try { immersionNode.port.postMessage({ cal: calState, dist: distVal, spkHalf: spkHalfVal, poseX: poseXVal, xtcCalUs: xtcCalUsVal, hrtfProfile: hrtfProf, impactAttackMs: impAtkMs, impactBodyMs: impBodyMs, strictRef: strictRefOn, dolbyAssist: dAssist, hudOpen: hOpen, abMatch: abState.match, abLock: abState.lock, abExtDb: extOffsetDb, s8uCal: s8uCalOn, voiceNaturalSpk: true, landscape: isLandNow, roomEqOn: roomEqOnVal, roomEq: rEqArr, roomEqL: rEqLArr, roomEqR: rEqRArr, roomLrGainDb: rLrGainVal, roomLrDelayUs: rLrDelayVal, surfaceMode: surfModeVal, sysDspCompat: sysDspCompatOn, respiration: respModeVal, nightMode: nightModeOn, cpuQualityTier: cpuTierNow, neuralBassDepth: nBassDepthVal, neuralVoiceRemix: nVoiceRemixVal, streamAdapt: true }); } catch (e) {}
           }
           // Mode haut-parleurs actif en portrait ET paysage ; géométrie Dolby 2.0 dédiée au paysage.
           var spk = !s.external ? 1 : 0, immVal = on ? imm : 0, voiceVal = on ? Math.max(0, Math.min(1, s.voice || 0)) : 0, d20 = on && spk && s.landscape && s.space === "dolby" && !monitor.surround ? 1 : 0, volN = Math.max(0, Math.min(1, ((+s.vol || 0) + 36) / 36));

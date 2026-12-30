@@ -1,6 +1,7 @@
 package com.example.player.dsp
 
 import com.example.data.AuraCalMode
+import com.example.data.AuraSurfaceMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -513,5 +514,201 @@ class LimiterTest {
             "Leaving baseline Look must smoothly decay negative gain back toward 0 dB (before=$beforeLookSwitch, after=${limiter.abGainDbSmooth})",
             limiter.abGainDbSmooth > beforeLookSwitch + 0.5,
         )
+    }
+
+    @Test
+    fun roomEqAsymmetricAppliesIndependentLRAndDelay() {
+        val frames = (sampleRate * 0.6).toInt()
+        val start = (sampleRate * 0.25).toInt()
+
+        fun runDualTone(
+            leftBands: List<Float>,
+            rightBands: List<Float>,
+            gainTrimDb: Float,
+            delayUs: Float,
+            roomEqMix: Double = 1.0,
+            isExternal: Boolean = false,
+        ): FloatArray {
+            val lim = Limiter().apply {
+                prepare(sampleRate)
+                configureRoomEqAsymmetric(leftBands, rightBands, gainTrimDb, delayUs)
+            }
+            val f = makeBaseFrame().apply {
+                roomEqMixSm = roomEqMix
+                isExternalEffective = isExternal
+            }
+            val out = FloatArray(frames * 2)
+            for (n in 0 until frames) {
+                val t = n / sampleRate
+                val s = 0.10 * sin(2.0 * PI * 400.0 * t) + 0.10 * sin(2.0 * PI * 2300.0 * t)
+                f.midOut = s
+                f.sideBase = 0.0
+                f.refAlignedL = s; f.refAlignedR = s
+                lim.process(f)
+                out[n * 2] = f.outL
+                out[n * 2 + 1] = f.outR
+            }
+            return out
+        }
+
+        fun dftCh(buf: FloatArray, ch: Int, freqHz: Double): Double {
+            var c = 0.0; var s = 0.0
+            for (n in start until frames) {
+                val x = buf[n * 2 + ch].toDouble()
+                val a = 2.0 * PI * freqHz * n / sampleRate
+                c += x * cos(a); s += x * sin(a)
+            }
+            return 2.0 * sqrt(c * c + s * s) / (frames - start)
+        }
+
+        val flat9 = List(9) { 0f }
+        val left9 = listOf(0f, 0f, 3.0f, 0f, 0f, 0f, 0f, 0f, 0f)   // +3 dB @ 400 Hz on Left only
+        val right9 = listOf(0f, 0f, 0f, 0f, 0f, -3.0f, 0f, 0f, 0f) // -3 dB @ 2300 Hz on Right only
+
+        // 1. Independent L/R EQ + -1.5 dB L gain trim
+        val refOut = runDualTone(flat9, flat9, 0f, 0f, roomEqMix = 0.0)
+        val asymOut = runDualTone(left9, right9, -1.5f, 0f, roomEqMix = 1.0)
+        val d400L = 20.0 * log10(dftCh(asymOut, 0, 400.0) / dftCh(refOut, 0, 400.0))
+        val d400R = 20.0 * log10(dftCh(asymOut, 1, 400.0) / dftCh(refOut, 1, 400.0))
+        val d2300L = 20.0 * log10(dftCh(asymOut, 0, 2300.0) / dftCh(refOut, 0, 2300.0))
+        val d2300R = 20.0 * log10(dftCh(asymOut, 1, 2300.0) / dftCh(refOut, 1, 2300.0))
+        assertTrue("Left 400 Hz (+3.0 dB EQ - 1.5 dB trim = +1.5 dB, got $d400L)", abs(d400L - 1.5) < 0.30)
+        assertTrue("Right 400 Hz (0 dB EQ, 0 dB trim = 0.0 dB, got $d400R)", abs(d400R) < 0.25)
+        assertTrue("Left 2300 Hz (0 dB EQ - 1.5 dB trim = -1.5 dB, got $d2300L)", abs(d2300L - (-1.5)) < 0.30)
+        assertTrue("Right 2300 Hz (-3.0 dB EQ, 0 dB trim = -3.0 dB, got $d2300R)", abs(d2300R - (-3.0)) < 0.30)
+
+        // 2. Pure attenuation-only L/R gain trim (-1.5 dB on L, 0.0 dB on R)
+        val trimOut = runDualTone(flat9, flat9, -1.5f, 0f, roomEqMix = 1.0)
+        val trimDeltaDb = 20.0 * log10(dftCh(trimOut, 0, 400.0) / dftCh(trimOut, 1, 400.0))
+        assertTrue("Pure L/R gain trim must be -1.5 +/- 0.1 dB (got $trimDeltaDb)", abs(trimDeltaDb - (-1.5)) < 0.10)
+
+        // 3. Exact +250 us micro-delay (12 samples @ 48 kHz) verified by L/R cross-correlation
+        val delFrames = 4096
+        val limDel = Limiter().apply {
+            prepare(sampleRate)
+            configureRoomEqAsymmetric(flat9, flat9, 0f, 250f)
+        }
+        val fDel = makeBaseFrame().apply { roomEqMixSm = 1.0 }
+        val delL = DoubleArray(delFrames)
+        val delR = DoubleArray(delFrames)
+        var seed = 1337
+        for (n in 0 until delFrames) {
+            seed = seed * 1664525 + 1013904223
+            val pulse = if (n in 400..650) ((seed ushr 16) / 32768.0 - 1.0) * 0.25 else 0.0
+            fDel.midOut = pulse; fDel.sideBase = 0.0; fDel.refAlignedL = pulse; fDel.refAlignedR = pulse
+            limDel.process(fDel)
+            delL[n] = fDel.outL.toDouble()
+            delR[n] = fDel.outR.toDouble()
+        }
+        var bestLag = 0
+        var bestCorr = -1e18
+        for (lag in -24..24) {
+            var corr = 0.0
+            for (n in 200 until delFrames - 200) {
+                corr += delL[n + lag] * delR[n]
+            }
+            if (corr > bestCorr) {
+                bestCorr = corr
+                bestLag = lag
+            }
+        }
+        assertTrue("L delayed by +250 us must peak at lag 12 +/- 1 samples (got $bestLag)", abs(bestLag - 12) <= 1)
+
+        // 4. Strict 0.00e+0 bypass on headphones
+        val hpRef = runDualTone(flat9, flat9, 0f, 0f, roomEqMix = 0.0, isExternal = true)
+        val hpOn = runDualTone(left9, right9, -1.5f, 250f, roomEqMix = 1.0, isExternal = true)
+        var hpMaxDiff = 0.0
+        for (i in hpRef.indices) {
+            val d = abs(hpOn[i] - hpRef[i]).toDouble()
+            if (d > hpMaxDiff) hpMaxDiff = d
+        }
+        assertEquals("Headphones must bypass asymmetric Room EQ bit-identically (0.00e+0)", 0.0, hpMaxDiff, 0.0)
+    }
+
+    @Test
+    fun surfaceModeNeutralIsBitExactZeroDiff() {
+        val frames = (sampleRate * 0.5).toInt()
+        val start = (sampleRate * 0.2).toInt()
+
+        fun runSurface(
+            mode: AuraSurfaceMode?,
+            isNext: Boolean = true,
+            isExternal: Boolean = false,
+        ): FloatArray {
+            val lim = Limiter().apply {
+                prepare(sampleRate)
+                if (mode != null) configureSurfaceMode(mode)
+            }
+            val f = makeBaseFrame().apply {
+                isNextOrCustom = isNext
+                calMode = if (isNext) AuraCalMode.NEXT else AuraCalMode.V66
+                modeIdx = if (isNext) 3 else 0
+                isExternalEffective = isExternal
+            }
+            val out = FloatArray(frames * 2)
+            for (n in 0 until frames) {
+                val t = n / sampleRate
+                val s = 0.06 * sin(2.0 * PI * 240.0 * t) +
+                    0.06 * sin(2.0 * PI * 1450.0 * t) +
+                    0.06 * sin(2.0 * PI * 4200.0 * t) +
+                    0.06 * sin(2.0 * PI * 8500.0 * t)
+                f.midOut = s; f.sideBase = 0.0; f.refAlignedL = s; f.refAlignedR = s
+                lim.process(f)
+                out[n * 2] = f.outL
+                out[n * 2 + 1] = f.outR
+            }
+            return out
+        }
+
+        fun maxDiff(a: FloatArray, b: FloatArray): Double {
+            var m = 0.0
+            for (i in a.indices) {
+                val d = abs(a[i] - b[i]).toDouble()
+                if (d > m) m = d
+            }
+            return m
+        }
+
+        fun dftL(buf: FloatArray, freqHz: Double): Double {
+            var c = 0.0; var s = 0.0
+            for (n in start until frames) {
+                val x = buf[n * 2].toDouble()
+                val a = 2.0 * PI * freqHz * n / sampleRate
+                c += x * cos(a); s += x * sin(a)
+            }
+            return 2.0 * sqrt(c * c + s * s) / (frames - start)
+        }
+
+        val baseline = runSurface(null)
+        val neutral = runSurface(AuraSurfaceMode.NEUTRAL)
+        assertEquals("AuraSurfaceMode.NEUTRAL must be bit-identical (0.00e+0)", 0.0, maxDiff(baseline, neutral), 0.0)
+
+        // TABLE: -1.8 dB @ 240 Hz, -0.6 dB @ 1450 Hz
+        val table = runSurface(AuraSurfaceMode.TABLE)
+        val table240Db = 20.0 * log10(dftL(table, 240.0) / dftL(baseline, 240.0))
+        val table1450Db = 20.0 * log10(dftL(table, 1450.0) / dftL(baseline, 1450.0))
+        assertTrue("TABLE must cut 240 Hz by ~-1.8 dB (got $table240Db)", abs(table240Db - (-1.8)) < 0.30)
+        assertTrue("TABLE must cut 1450 Hz by ~-0.6 dB (got $table1450Db)", abs(table1450Db - (-0.6)) < 0.25)
+
+        // BED_SOFA: +0.6 dB @ 4200 Hz, +0.8 dB @ 8500 Hz
+        val bed = runSurface(AuraSurfaceMode.BED_SOFA)
+        val bed4200Db = 20.0 * log10(dftL(bed, 4200.0) / dftL(baseline, 4200.0))
+        val bed8500Db = 20.0 * log10(dftL(bed, 8500.0) / dftL(baseline, 8500.0))
+        assertTrue("BED_SOFA must lift 4200 Hz by ~+0.6 dB (got $bed4200Db)", bed4200Db in 0.35..0.95)
+        assertTrue("BED_SOFA must lift 8500 Hz by ~+0.8 dB (got $bed8500Db)", bed8500Db in 0.50..1.15)
+
+        // HANDHELD: cuts low resonance near 180-240 Hz
+        val hand = runSurface(AuraSurfaceMode.HANDHELD)
+        val hand240Db = 20.0 * log10(dftL(hand, 240.0) / dftL(baseline, 240.0))
+        assertTrue("HANDHELD must attenuate lower-mid resonance near 240 Hz (got $hand240Db dB)", hand240Db < -0.45)
+
+        // Strict 0.00e+0 isolation on headphones and V66
+        val hpBase = runSurface(AuraSurfaceMode.NEUTRAL, isNext = true, isExternal = true)
+        val hpTable = runSurface(AuraSurfaceMode.TABLE, isNext = true, isExternal = true)
+        assertEquals("Headphones must ignore surfaceMode bit-identically", 0.0, maxDiff(hpBase, hpTable), 0.0)
+
+        val v66Base = runSurface(AuraSurfaceMode.NEUTRAL, isNext = false, isExternal = false)
+        val v66Table = runSurface(AuraSurfaceMode.TABLE, isNext = false, isExternal = false)
+        assertEquals("v66 Pur must ignore surfaceMode bit-identically", 0.0, maxDiff(v66Base, v66Table), 0.0)
     }
 }

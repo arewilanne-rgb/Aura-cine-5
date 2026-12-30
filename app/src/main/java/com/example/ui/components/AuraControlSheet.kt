@@ -83,6 +83,7 @@ import com.example.data.AuraDeviceProfile
 import com.example.data.AuraSceneRespiration
 import com.example.data.AuraSoundLook
 import com.example.data.AuraSpaceMode
+import com.example.data.AuraSurfaceMode
 import com.example.data.AuraUiState
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -107,6 +108,9 @@ fun AuraControlSheet(
     onToggleTabS8UltraCal: (Boolean) -> Unit,
     onSelectDeviceProfile: (AuraDeviceProfile) -> Unit,
     onToggleRoomEq: (Boolean) -> Unit,
+    onSelectSurfaceMode: (AuraSurfaceMode) -> Unit = {},
+    onRoomLrGainTrimChange: (Float) -> Unit = {},
+    onRoomLrDelayMicrosChange: (Float) -> Unit = {},
     onToggleLiveHeadTracking: (Boolean) -> Unit,
     onSelectSceneRespiration: (AuraSceneRespiration) -> Unit,
     onCalibrationRunningChanged: (Boolean) -> Unit,
@@ -119,6 +123,10 @@ fun AuraControlSheet(
         xtcCalOffsetUs: Float?,
         roomEqBandsDb: List<Float>?,
         roomEqEnabled: Boolean?,
+        roomEqBandsLeftDb: List<Float>?,
+        roomEqBandsRightDb: List<Float>?,
+        roomLrGainTrimDb: Float?,
+        roomLrDelayMicros: Float?,
     ) -> Unit,
     onCalVoiceBodyChange: (Float) -> Unit,
     onCalSighDetailChange: (Float) -> Unit,
@@ -687,6 +695,9 @@ fun AuraControlSheet(
                 isLandscape = telemetry.isLandscape,
                 liveHeadPose = uiState.liveHeadPose,
                 onToggleRoomEq = onToggleRoomEq,
+                onSelectSurfaceMode = onSelectSurfaceMode,
+                onRoomLrGainTrimChange = onRoomLrGainTrimChange,
+                onRoomLrDelayMicrosChange = onRoomLrDelayMicrosChange,
                 onToggleLiveHeadTracking = onToggleLiveHeadTracking,
                 onCalibrationRunningChanged = onCalibrationRunningChanged,
                 onSaveCalibration = onSaveCalibration,

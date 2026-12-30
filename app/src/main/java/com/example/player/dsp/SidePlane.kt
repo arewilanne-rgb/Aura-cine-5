@@ -176,11 +176,7 @@ class SidePlane : DspStage {
         val spkNext = isNextOrCustom && !frame.isExternalEffective
         val vocGate = frame.vocGateSmooth
 
-        val sideIn = if (isNextOrCustom && frame.hasDiscreteMultichannel) {
-            side + 0.18 * (frame.surL - frame.surR) * 0.5
-        } else {
-            side
-        }
+        val sideIn = side
         val sideSpatial = if (isNextOrCustom) sideSubHp.process(sideIn) else side
         val sideLowMid = sideMudBand.process(sideSpatial)
         val sideEnvSig = sideDolbyEnvBand.process(sideSpatial)

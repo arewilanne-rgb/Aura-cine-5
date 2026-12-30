@@ -62,7 +62,12 @@ class AuraPreferencesRepository(private val context: Context) {
         val AB_MATCH_LOCKED = booleanPreferencesKey("ab_match_locked")
         val TAB_S8U_CAL = booleanPreferencesKey("tab_s8u_cal")
         val ROOM_EQ_BANDS_CSV = stringPreferencesKey("room_eq_bands_csv")
+        val ROOM_EQ_BANDS_LEFT_CSV = stringPreferencesKey("room_eq_bands_left_csv")
+        val ROOM_EQ_BANDS_RIGHT_CSV = stringPreferencesKey("room_eq_bands_right_csv")
+        val ROOM_LR_GAIN_TRIM_DB = floatPreferencesKey("room_lr_gain_trim_db")
+        val ROOM_LR_DELAY_MICROS = floatPreferencesKey("room_lr_delay_micros")
         val ROOM_EQ_ENABLED = booleanPreferencesKey("room_eq_enabled")
+        val SURFACE_MODE = stringPreferencesKey("surface_mode")
         val SYSTEM_DSP_COMPAT = booleanPreferencesKey("system_dsp_compat")
         val LIVE_HEAD_TRACKING = booleanPreferencesKey("live_head_tracking_enabled")
         val SCENE_RESPIRATION = stringPreferencesKey("scene_respiration")
@@ -123,7 +128,12 @@ class AuraPreferencesRepository(private val context: Context) {
             abMatchLocked = prefs[Keys.AB_MATCH_LOCKED] ?: false,
             tabS8UltraCalEnabled = prefs[Keys.TAB_S8U_CAL] ?: true,
             roomEqBandsDb = decodeRoomEqBands(prefs[Keys.ROOM_EQ_BANDS_CSV]),
+            roomEqBandsLeftDb = prefs[Keys.ROOM_EQ_BANDS_LEFT_CSV]?.let { decodeRoomEqBands(it) },
+            roomEqBandsRightDb = prefs[Keys.ROOM_EQ_BANDS_RIGHT_CSV]?.let { decodeRoomEqBands(it) },
+            roomLrGainTrimDb = (prefs[Keys.ROOM_LR_GAIN_TRIM_DB] ?: 0f).coerceIn(-2.0f, 2.0f),
+            roomLrDelayMicros = (prefs[Keys.ROOM_LR_DELAY_MICROS] ?: 0f).coerceIn(-1500f, 1500f),
             roomEqEnabled = prefs[Keys.ROOM_EQ_ENABLED] ?: false,
+            surfaceMode = AuraSurfaceMode.fromWire(prefs[Keys.SURFACE_MODE]),
             systemDspCompat = prefs[Keys.SYSTEM_DSP_COMPAT] ?: false,
             liveHeadTrackingEnabled = prefs[Keys.LIVE_HEAD_TRACKING] ?: false,
             sceneRespiration = AuraSceneRespiration.fromWire(prefs[Keys.SCENE_RESPIRATION]),
@@ -191,7 +201,20 @@ class AuraPreferencesRepository(private val context: Context) {
             prefs[Keys.AB_MATCH_LOCKED] = settings.abMatchLocked
             prefs[Keys.TAB_S8U_CAL] = settings.tabS8UltraCalEnabled
             prefs[Keys.ROOM_EQ_BANDS_CSV] = encodeRoomEqBands(settings.roomEqBandsDb)
+            if (settings.roomEqBandsLeftDb != null) {
+                prefs[Keys.ROOM_EQ_BANDS_LEFT_CSV] = encodeRoomEqBands(settings.roomEqBandsLeftDb)
+            } else {
+                prefs.remove(Keys.ROOM_EQ_BANDS_LEFT_CSV)
+            }
+            if (settings.roomEqBandsRightDb != null) {
+                prefs[Keys.ROOM_EQ_BANDS_RIGHT_CSV] = encodeRoomEqBands(settings.roomEqBandsRightDb)
+            } else {
+                prefs.remove(Keys.ROOM_EQ_BANDS_RIGHT_CSV)
+            }
+            prefs[Keys.ROOM_LR_GAIN_TRIM_DB] = settings.roomLrGainTrimDb.coerceIn(-2.0f, 2.0f)
+            prefs[Keys.ROOM_LR_DELAY_MICROS] = settings.roomLrDelayMicros.coerceIn(-1500f, 1500f)
             prefs[Keys.ROOM_EQ_ENABLED] = settings.roomEqEnabled
+            prefs[Keys.SURFACE_MODE] = settings.surfaceMode.wireValue
             prefs[Keys.SYSTEM_DSP_COMPAT] = settings.systemDspCompat
             prefs[Keys.LIVE_HEAD_TRACKING] = settings.liveHeadTrackingEnabled
             prefs[Keys.SCENE_RESPIRATION] = settings.sceneRespiration.wireValue

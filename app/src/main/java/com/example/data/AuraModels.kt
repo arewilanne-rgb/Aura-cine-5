@@ -102,6 +102,18 @@ enum class AuraSceneRespiration(val wireValue: String, val index: Int) {
     }
 }
 
+enum class AuraSurfaceMode(val wireValue: String) {
+    NEUTRAL("neutral"),
+    TABLE("table"),
+    BED_SOFA("bed_sofa"),
+    HANDHELD("handheld");
+
+    companion object {
+        fun fromWire(value: String?): AuraSurfaceMode =
+            entries.firstOrNull { it.wireValue == value } ?: NEUTRAL
+    }
+}
+
 data class LiveHeadPose(
     val active: Boolean = false,
     val faceDetected: Boolean = false,
@@ -154,7 +166,12 @@ data class AuraSettings(
     val strictAbReference: Boolean = false,
     val tabS8UltraCalEnabled: Boolean = true,
     val roomEqBandsDb: List<Float> = DEFAULT_ROOM_EQ_BANDS, // 9 bands (125..10500 Hz) or legacy 5 bands (140..4200 Hz)
+    val roomEqBandsLeftDb: List<Float>? = null, // Independent Left Room EQ (null => fallback to roomEqBandsDb)
+    val roomEqBandsRightDb: List<Float>? = null, // Independent Right Room EQ (null => fallback to roomEqBandsDb)
+    val roomLrGainTrimDb: Float = 0f, // Attenuation-only L/R acoustic balance trim (-2.0..+2.0 dB)
+    val roomLrDelayMicros: Float = 0f, // L/R acoustic micro-delay alignment (-1500..+1500 us)
     val roomEqEnabled: Boolean = false,
+    val surfaceMode: AuraSurfaceMode = AuraSurfaceMode.NEUTRAL, // Physical placement boundary EQ (NEUTRAL = 0.00e+0 bypass)
     val systemDspCompat: Boolean = false,
     val liveHeadTrackingEnabled: Boolean = false,
     val sceneRespiration: AuraSceneRespiration = AuraSceneRespiration.NATURAL,

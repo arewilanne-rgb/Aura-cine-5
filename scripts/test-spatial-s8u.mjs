@@ -442,4 +442,271 @@ console.log("\n=== Aura Ciné 5 — Objective Spatialization Verification (Galax
   console.log("  PASS  5. 2-stage hierarchical gainShare protects geometry during impacts with clean True-Peak & V8 budget");
 }
 
-console.log("\nAll 5 Galaxy Tab S8 Ultra objective spatialization tests PASSED!\n");
+// TEST 6: Simultaneous Left (900 Hz) + Right (2600 Hz) Multi-Band Object ER (Pillar 1 C1.1)
+{
+  const n = Math.floor(FS * 1.0);
+  const L = new Float32Array(n), R = new Float32Array(n);
+  const t0 = Math.floor(FS * 0.45);
+  const burstLen = Math.floor(FS * 0.008); // 8 ms simultaneous dual-object burst
+  for (let i = 0; i < burstLen; i++) {
+    const t = i / FS;
+    const env = Math.sin((Math.PI * i) / burstLen);
+    L[t0 + i] = 0.45 * env * Math.sin(2 * Math.PI * 900 * t);
+    R[t0 + i] = 0.45 * env * Math.sin(2 * Math.PI * 2600 * t);
+  }
+  const res = runWorklet({ inL: L, inR: R, calMode: "next", reflections: 0.32, immersion: 0.9, abMatch: false });
+
+  // Measure band-filtered ER energy in 14–30 ms post-onset window using 2nd-order Goertzel/biquad BPF
+  const bandEnergy = (sig, start, end, fcHz, q = 3.0) => {
+    const w = (2 * Math.PI * fcHz) / FS;
+    const alpha = Math.sin(w) / (2 * q);
+    const a0 = 1 + alpha;
+    const b0 = alpha / a0, b2 = -alpha / a0, a1 = (-2 * Math.cos(w)) / a0, a2 = (1 - alpha) / a0;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0, e = 0;
+    const warmStart = Math.max(0, start - 256);
+    for (let i = warmStart; i < end; i++) {
+      const x = sig[i];
+      const y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1; x1 = x; y2 = y1; y1 = y;
+      if (i >= start) e += y * y;
+    }
+    return e;
+  };
+
+  const erStart = t0 + 584 + burstLen + Math.floor(FS * 0.007); // 15 ms post-onset
+  const erEnd = t0 + 584 + Math.floor(FS * 0.032);
+  const e900L = bandEnergy(res.outL, erStart, erEnd, 900, 3.0);
+  const e900R = bandEnergy(res.outR, erStart, erEnd, 900, 3.0);
+  const e2600L = bandEnergy(res.outL, erStart, erEnd, 2600, 3.0);
+  const e2600R = bandEnergy(res.outR, erStart, erEnd, 2600, 3.0);
+  const ratio900Db = 10 * Math.log10((e900L + 1e-18) / (e900R + 1e-18));
+  const ratio2600Db = 10 * Math.log10((e2600R + 1e-18) / (e2600L + 1e-18));
+  console.log(
+    `  [TEST 6] Simultaneous Multi-Band Object ER (Left 900 Hz + Right 2600 Hz):\n` +
+      `           900 Hz band  -> ipsi(L)/contra(R) = +${ratio900Db.toFixed(2)} dB\n` +
+      `           2600 Hz band -> ipsi(R)/contra(L) = +${ratio2600Db.toFixed(2)} dB`
+  );
+  assert.ok(ratio900Db >= 3.0, `Expected simultaneous 900 Hz Left ER dominance >= 3.0 dB, got ${ratio900Db.toFixed(2)} dB`);
+  assert.ok(ratio2600Db >= 3.0, `Expected simultaneous 2600 Hz Right ER dominance >= 3.0 dB, got ${ratio2600Db.toFixed(2)} dB`);
+  console.log("  PASS  6. Multi-band pan-vectorial ER tracks simultaneous Left/Right objects independently");
+}
+
+// TEST 7: Diffuse Field Leak Guard — FDN 8x8 & Vertical Dome (Pillar 1 C1.2)
+{
+  const measureFdnAndDome = (inL, inR) => {
+    const Cls = loadWorkletClass();
+    const proc = new Cls({ processorOptions: { heritage: false } });
+    proc.port.onmessage({
+      data: { cal: { mode: "next" }, s8uCal: true, landscape: true, dist: 0.55, poseX: 0, abMatch: false },
+    });
+    const params = {
+      immersion: new Float32Array([0.95]),
+      voice: new Float32Array([0.5]),
+      bloom: new Float32Array([0.4]),
+      reflections: new Float32Array([0.35]),
+      sub: new Float32Array([0.3]),
+      speakerMode: new Float32Array([1]),
+      dolby20: new Float32Array([1]),
+      volume: new Float32Array([0.75]),
+      lookMode: new Float32Array([0]),
+    };
+    const bL = new Float32Array(128), bR = new Float32Array(128), oL = new Float32Array(128), oR = new Float32Array(128);
+    let fdnE = 0, domeE = 0, cnt = 0;
+    const warm = Math.floor(FS * 0.40);
+    for (let o = 0; o < inL.length; o += 128) {
+      bL.set(inL.subarray(o, o + 128));
+      bR.set(inR.subarray(o, o + 128));
+      proc.process([[bL, bR]], [[oL, oR]], params);
+      if (o >= warm) {
+        // Measure injected fdnPreBuf block energy and domeSig energy
+        const pre = proc.fdnPreBuf;
+        const pm = proc.fdnPreMask;
+        const pw = proc.fdnPreW;
+        for (let i = 1; i <= 128; i++) {
+          const v = pre[(pw - i) & pm];
+          fdnE += v * v;
+        }
+        domeE += proc._s8u.lastDomeL * proc._s8u.lastDomeL + proc._s8u.lastDomeR * proc._s8u.lastDomeR;
+        cnt += 128;
+      }
+    }
+    return { fdnRms: Math.sqrt(fdnE / Math.max(1, cnt)), domeRms: Math.sqrt(domeE / Math.max(1, cnt / 128)) };
+  };
+
+  const n = Math.floor(FS * 1.2);
+  // 1) Coherent hard-panned dry SFX signal (L active, R = 0)
+  const dryL = new Float32Array(n), dryR = new Float32Array(n);
+  // 2) Decorrelated diffuse ambience of exact equal total RMS (L & R independent broadband)
+  const ambL = new Float32Array(n), ambR = new Float32Array(n);
+  let s1 = 101, s2 = 20207;
+  const rnd = (st) => ((st * 1664525 + 1013904223) >>> 0);
+  let eDry = 0, eAmb = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / FS;
+    s1 = rnd(s1); const n1 = (s1 / 0xffffffff) * 2 - 1;
+    s2 = rnd(s2); const n2 = (s2 / 0xffffffff) * 2 - 1;
+    const dSig = 0.25 * (0.45 * Math.sin(2 * Math.PI * 1400 * t) + 0.35 * Math.sin(2 * Math.PI * 5600 * t) + 0.45 * n1);
+    dryL[i] = dSig;
+    dryR[i] = 0;
+    ambL[i] = 0.25 * (0.25 * Math.sin(2 * Math.PI * 5400 * t) + 0.65 * n1);
+    ambR[i] = 0.25 * (0.25 * Math.sin(2 * Math.PI * 5850 * t + 1.3) + 0.65 * n2);
+    eDry += dryL[i] * dryL[i] + dryR[i] * dryR[i];
+    eAmb += ambL[i] * ambL[i] + ambR[i] * ambR[i];
+  }
+  // Exact RMS match between coherent dry panned source and diffuse ambience
+  const rmsScale = Math.sqrt(eDry / (eAmb + 1e-18));
+  for (let i = 0; i < n; i++) { ambL[i] *= rmsScale; ambR[i] *= rmsScale; }
+
+  const mDry = measureFdnAndDome(dryL, dryR);
+  const mAmb = measureFdnAndDome(ambL, ambR);
+  const fdnIsoDb = 20 * Math.log10((mAmb.fdnRms + 1e-12) / (mDry.fdnRms + 1e-12));
+  const domeIsoDb = 20 * Math.log10((mAmb.domeRms + 1e-12) / (mDry.domeRms + 1e-12));
+  console.log(
+    `  [TEST 7] Diffuse Field Leak Guard (Diffuse Ambience vs Equal-RMS Coherent Panned Burst):\n` +
+      `           FDN 8x8 isolation = +${fdnIsoDb.toFixed(2)} dB (amb=${mAmb.fdnRms.toFixed(4)} vs dry=${mDry.fdnRms.toFixed(4)})\n` +
+      `           Dome >4.2k isol.  = +${domeIsoDb.toFixed(2)} dB (amb=${mAmb.domeRms.toFixed(4)} vs dry=${mDry.domeRms.toFixed(4)})`
+  );
+  assert.ok(fdnIsoDb >= 6.0, `Expected FDN diffuse/coherent isolation >= 6.0 dB, got ${fdnIsoDb.toFixed(2)} dB`);
+  assert.ok(domeIsoDb >= 6.0, `Expected Dome diffuse/coherent isolation >= 6.0 dB, got ${domeIsoDb.toFixed(2)} dB`);
+  console.log("  PASS  7. Diffuse field decoupling keeps dry panned transients out of FDN 8x8 & Vertical Dome");
+}
+
+// TEST 8: Asymmetric L/R Room EQ + L/R Gain/Delay + Surface Profiles & Strict Isolation (Pillar 3 C3.2/C3.3)
+{
+  const runMsg = (inL, inR, msg, opts = {}) => {
+    const Cls = loadWorkletClass();
+    const proc = new Cls({ processorOptions: { heritage: !!opts.heritage } });
+    proc.port.onmessage({
+      data: Object.assign(
+        { cal: { mode: opts.calMode || "next" }, s8uCal: false, abMatch: false, landscape: true, dist: 0.55 },
+        msg
+      ),
+    });
+    const n = inL.length;
+    const outL = new Float32Array(n), outR = new Float32Array(n);
+    const params = {
+      immersion: [0.85], voice: [0.6], bloom: [0.7], reflections: [0.18], subBody: [0.22],
+      speakerMode: [opts.speakerMode !== undefined ? opts.speakerMode : 1],
+      dolby20: [0], volNorm: [0.65], lookMode: [0],
+    };
+    for (let i = 0; i < n; i += 128) {
+      const bL = inL.subarray(i, Math.min(n, i + 128));
+      const bR = inR.subarray(i, Math.min(n, i + 128));
+      const oL = new Float32Array(bL.length), oR = new Float32Array(bR.length);
+      proc.process([[bL, bR]], [[oL, oR]], params);
+      outL.set(oL, i); outR.set(oR, i);
+    }
+    return { outL, outR, proc };
+  };
+
+  const dftAmp = (sig, start, freqHz) => {
+    let c = 0, s = 0;
+    for (let i = start; i < sig.length; i++) {
+      const a = (2 * Math.PI * freqHz * i) / FS;
+      c += sig[i] * Math.cos(a); s += sig[i] * Math.sin(a);
+    }
+    return (2 * Math.hypot(c, s)) / (sig.length - start);
+  };
+
+  const maxDiff = (a, b) => {
+    let m = 0;
+    for (let i = 0; i < a.length; i++) {
+      const d = Math.abs(a[i] - b[i]);
+      if (d > m) m = d;
+    }
+    return m;
+  };
+
+  const n = Math.floor(FS * 0.7);
+  const start = Math.floor(FS * 0.3);
+  const toneL = new Float32Array(n), toneR = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = i / FS;
+    const s = 0.08 * Math.sin(2 * Math.PI * 240 * t)
+      + 0.08 * Math.sin(2 * Math.PI * 400 * t)
+      + 0.08 * Math.sin(2 * Math.PI * 2300 * t)
+      + 0.08 * Math.sin(2 * Math.PI * 4200 * t)
+      + 0.08 * Math.sin(2 * Math.PI * 8500 * t);
+    toneL[i] = s; toneR[i] = s;
+  }
+
+  const flat9 = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const left9 = [0, 0, 3.0, 0, 0, 0, 0, 0, 0];
+  const right9 = [0, 0, 0, 0, 0, -3.0, 0, 0, 0];
+
+  const baseRes = runMsg(toneL, toneR, { roomEqOn: false, surfaceMode: "neutral" });
+  const neutRes = runMsg(toneL, toneR, { roomEqOn: false });
+  const neutDiff = Math.max(maxDiff(baseRes.outL, neutRes.outL), maxDiff(baseRes.outR, neutRes.outR));
+  assert.equal(neutDiff, 0, `Expected surfaceMode="neutral" bit-exact 0.00e+0, got ${neutDiff}`);
+
+  const asymRes = runMsg(toneL, toneR, { roomEqOn: true, roomEqL: left9, roomEqR: right9, roomLrGainDb: -1.5, roomLrDelayUs: 0 });
+  const d400L = 20 * Math.log10(dftAmp(asymRes.outL, start, 400) / dftAmp(baseRes.outL, start, 400));
+  const d400R = 20 * Math.log10(dftAmp(asymRes.outR, start, 400) / dftAmp(baseRes.outR, start, 400));
+  const d2300L = 20 * Math.log10(dftAmp(asymRes.outL, start, 2300) / dftAmp(baseRes.outL, start, 2300));
+  const d2300R = 20 * Math.log10(dftAmp(asymRes.outR, start, 2300) / dftAmp(baseRes.outR, start, 2300));
+  assert.ok(Math.abs(d400L - 1.5) < 0.45, `WebView Left 400 Hz (+3.0 - 1.5 = +1.5 dB), got ${d400L.toFixed(2)} dB`);
+  assert.ok(Math.abs(d400R) < 0.35, `WebView Right 400 Hz (~0 dB), got ${d400R.toFixed(2)} dB`);
+  assert.ok(Math.abs(d2300L - (-1.5)) < 0.45, `WebView Left 2300 Hz (-1.5 dB), got ${d2300L.toFixed(2)} dB`);
+  assert.ok(Math.abs(d2300R - (-3.0)) < 0.45, `WebView Right 2300 Hz (-3.0 dB), got ${d2300R.toFixed(2)} dB`);
+
+  // Micro-delay +250 us (12 samples @ 48 kHz) verified by L/R cross-correlation
+  const dn = Math.floor(FS * 0.45);
+  const pulseL = new Float32Array(dn), pulseR = new Float32Array(dn);
+  let sd = 9001;
+  const p0 = Math.floor(FS * 0.25);
+  for (let i = 0; i < 400; i++) {
+    sd = (sd * 1664525 + 1013904223) >>> 0;
+    const v = ((sd / 0xffffffff) * 2 - 1) * 0.22;
+    pulseL[p0 + i] = v; pulseR[p0 + i] = v;
+  }
+  const delRes = runMsg(pulseL, pulseR, { roomEqOn: true, roomEqL: flat9, roomEqR: flat9, roomLrGainDb: 0, roomLrDelayUs: 250 });
+  let bestLag = 0, bestCorr = -1e18;
+  for (let lag = -24; lag <= 24; lag++) {
+    let corr = 0;
+    for (let i = p0; i < dn - 100; i++) corr += delRes.outL[i + lag] * delRes.outR[i];
+    if (corr > bestCorr) { bestCorr = corr; bestLag = lag; }
+  }
+  assert.ok(Math.abs(bestLag - 12) <= 1, `WebView +250 us micro-delay must peak at 12 +/- 1 samples (got ${bestLag})`);
+
+  // Surface modes on Next speakers
+  const tableRes = runMsg(toneL, toneR, { surfaceMode: "table" });
+  const bedRes = runMsg(toneL, toneR, { surfaceMode: "bed_sofa" });
+  const handRes = runMsg(toneL, toneR, { surfaceMode: "handheld" });
+  const table240 = 20 * Math.log10(dftAmp(tableRes.outL, start, 240) / dftAmp(baseRes.outL, start, 240));
+  const bed8500 = 20 * Math.log10(dftAmp(bedRes.outL, start, 8500) / dftAmp(baseRes.outL, start, 8500));
+  const hand240 = 20 * Math.log10(dftAmp(handRes.outL, start, 240) / dftAmp(baseRes.outL, start, 240));
+  assert.ok(table240 < -1.2 && table240 > -2.3, `TABLE 240 Hz expected ~-1.8 dB, got ${table240.toFixed(2)} dB`);
+  assert.ok(bed8500 > 0.4 && bed8500 < 1.3, `BED_SOFA 8500 Hz expected ~+0.8 dB, got ${bed8500.toFixed(2)} dB`);
+  assert.ok(hand240 < -0.45, `HANDHELD 240 Hz expected cut < -0.45 dB, got ${hand240.toFixed(2)} dB`);
+
+  // Strict 0.00e+0 isolation on v66, current, heritage, and headphones
+  for (const [label, opts] of [
+    ["v66", { calMode: "v66", speakerMode: 1 }],
+    ["current", { calMode: "current", speakerMode: 1 }],
+    ["heritage", { calMode: "next", heritage: true, speakerMode: 1 }],
+    ["headphones", { calMode: "next", speakerMode: 0 }],
+  ]) {
+    const r0 = runMsg(toneL, toneR, { roomEqOn: false, surfaceMode: "neutral" }, opts);
+    const r1 = runMsg(
+      toneL,
+      toneR,
+      { roomEqOn: label === "heritage" ? false : true, roomEqL: left9, roomEqR: right9, roomLrGainDb: -1.5, roomLrDelayUs: 250, surfaceMode: "table" },
+      opts
+    );
+    const d = Math.max(maxDiff(r0.outL, r1.outL), maxDiff(r0.outR, r1.outR));
+    assert.equal(d, 0, `Expected 0.00e+0 isolation on ${label}, got ${d}`);
+  }
+
+  const v8Props = Object.getOwnPropertyNames(asymRes.proc).length;
+  assert.ok(v8Props <= 1020, `Expected V8 root properties <= 1020 after Chantier 3, got ${v8Props}`);
+  console.log(
+    `  [TEST 8] Asymmetric Room EQ + Surface Profiles:\n` +
+      `           L400=${d400L >= 0 ? "+" : ""}${d400L.toFixed(2)} dB, R400=${d400R >= 0 ? "+" : ""}${d400R.toFixed(2)} dB, ` +
+      `L2300=${d2300L.toFixed(2)} dB, R2300=${d2300R.toFixed(2)} dB, lag=${bestLag} samp\n` +
+      `           TABLE@240=${table240.toFixed(2)} dB, BED@8.5k=+${bed8500.toFixed(2)} dB, HAND@240=${hand240.toFixed(2)} dB\n` +
+      `           neutral=0.00e+0, v66/current/heritage/headphones=0.00e+0, V8 props=${v8Props}/1020`
+  );
+  console.log("  PASS  8. Asymmetric L/R Room EQ, micro-delay, and Surface Profiles match native with 0.00e+0 isolation");
+}
+
+console.log("\nAll 8 Galaxy Tab S8 Ultra objective spatialization tests PASSED!\n");

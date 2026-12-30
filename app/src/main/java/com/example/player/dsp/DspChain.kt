@@ -333,8 +333,13 @@ class DspChain {
             f.quietFloorGate = 1.0
         }
 
-        f.mid = (f.sigL + f.sigR) * 0.5
-        f.side = (f.sigL - f.sigR) * 0.5
+        if (f.isNextOrCustom && f.hasDiscreteMultichannel) {
+            f.mid = (f.frontL + f.frontR) * 0.5 + f.fc
+            f.side = (f.frontL - f.frontR) * 0.5
+        } else {
+            f.mid = (f.sigL + f.sigR) * 0.5
+            f.side = (f.sigL - f.sigR) * 0.5
+        }
 
         // [LOOP 1B] Next 11 Heritage smooth parity envelopes (strictly NEXT speakers only; 0.0 on V66/CURRENT/CUSTOM/HP)
         val isHeritage = (f.calMode == AuraCalMode.NEXT && !f.isExternalEffective)

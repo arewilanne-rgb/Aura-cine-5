@@ -18,6 +18,7 @@ import kotlin.math.sqrt
  */
 class SubBass : DspStage {
     private val subLowPass = StereoBiquad()
+    private val discreteLfeLp = MonoBiquad()
     // 1st-order 110 Hz phase-coherent LPF (<44° shift across 20–105 Hz) for constructive sub reinforcement without broadband dispersion
     private var subPhaseLpL = 0.0
     private var subPhaseLpR = 0.0
@@ -102,6 +103,7 @@ class SubBass : DspStage {
         val l4 = DspTuning.L4_SubBassAndExcursion
         // 2nd-order 105 Hz LPF for harmonic synthesis + 1st-order 98 Hz phase-coherent LPF for constructive direct sub addition
         subLowPass.setLowPass(sampleRateHz, l4.SUB_LOW_PASS_HZ, 0.7071067811865476)
+        discreteLfeLp.setLowPass(sampleRateHz, 115.0, 0.7071067811865476)
         subPhaseLpA = 1.0 - exp(-2.0 * PI * l4.SUB_PHASE_LP_HZ / sampleRateHz)
         subBandHpf.setHighPass(sampleRateHz, l4.SUB_BAND_HPF_HZ, 0.7071)
         // Only sub-fundamentals < 54 Hz feed 3rd harmonic so 3*f0 stays strictly <= 162 Hz (never 222 Hz chest!)
@@ -165,6 +167,7 @@ class SubBass : DspStage {
 
     override fun reset() {
         subLowPass.resetState()
+        discreteLfeLp.resetState()
         subPhaseLpL = 0.0
         subPhaseLpR = 0.0
         subBandHpf.resetState()
@@ -287,9 +290,13 @@ class SubBass : DspStage {
         frame.impactBoost = impactBoost
 
         // 4. Phase-coherent < 110 Hz Sub-Bass (1st-order phase-aligned reinforcement + crisp 105 Hz harmonic source)
+        // On discrete 5.1/6.1/7.1 in NEXT/CUSTOM: feed frontL/frontR + <115 Hz filtered LFE exclusively (zero FC/surround bleed)
+        val useDiscreteLfe = isNextOrCustom && frame.hasDiscreteMultichannel
+        val lfeClean = if (useDiscreteLfe) discreteLfeLp.process(frame.lfe) else 0.0
         val lfeSubFeed = if (!frame.isExternalEffective) l4.LFE_SUB_FEED_SPK else l4.LFE_SUB_FEED_HP
-        val subSrcL = if (isNextOrCustom && frame.hasDiscreteMultichannel) frame.sigL + lfeSubFeed * frame.lfe else frame.sigL
-        val subSrcR = if (isNextOrCustom && frame.hasDiscreteMultichannel) frame.sigR + lfeSubFeed * frame.lfe else frame.sigR
+        val subSrcL = if (useDiscreteLfe) frame.frontL + (1.0 + lfeSubFeed) * lfeClean else frame.sigL
+        val subSrcR = if (useDiscreteLfe) frame.frontR + (1.0 + lfeSubFeed) * lfeClean else frame.sigR
+        val subMidRef = if (useDiscreteLfe) 0.5 * (frame.frontL + frame.frontR) + lfeClean else frame.mid
         val lpSubL = subLowPass.processL(subSrcL)
         val lpSubR = subLowPass.processR(subSrcR)
         subPhaseLpL += subPhaseLpA * (subSrcL - subPhaseLpL)
@@ -301,12 +308,12 @@ class SubBass : DspStage {
         val spkNext = isNextOrCustom && !frame.isExternalEffective
 
         // Track <55 Hz infrasonic excursion, <105 Hz fundamental, and natural 90-170 Hz mid-bass richness (excluding <85 Hz sub)
-        val infraSub = subInfraLp.process(frame.mid)
+        val infraSub = subInfraLp.process(subMidRef)
         val absInf = abs(infraSub)
         if (isNextOrCustom) {
             excursionEnv += (if (absInf > excursionEnv) excAtk else excRel) * (absInf - excursionEnv)
             subFundEnv += (if (absSubM > subFundEnv) bassSenseAtk else bassSenseRel) * (absSubM - subFundEnv)
-            val midHigh = frame.mid - 0.5 * (subPhaseLpL + subPhaseLpR)
+            val midHigh = subMidRef - 0.5 * (subPhaseLpL + subPhaseLpR)
             val natMidBass = abs(naturalMidBassBp.process(midHigh))
             midBassEnv += (if (natMidBass > midBassEnv) bassSenseAtk else bassSenseRel) * (natMidBass - midBassEnv)
         } else {
@@ -439,11 +446,11 @@ class SubBass : DspStage {
                 quadEff *= (1.0 + (0.28 * excGuard + l4.SPK_IMD_H2_TRANSFER * imdGuard) * harmSelfBackoff)
             }
         }
-        var subTotalL = subEffL + quadEff
-        var subTotalR = subEffR + quadEff
+        var subTotalL = subEffL + quadEff + lfeClean
+        var subTotalR = subEffR + quadEff + lfeClean
         // [BOOST+ Piste 2] Psychoacoustic Cinema Punch (40-70 ms around 65-130 Hz + H2 peak on real anti-riser impacts, 0 <40 Hz excursion)
         if (isNextOrCustom) {
-            val cpBp = cinemaPunchBp.process(frame.mid)
+            val cpBp = cinemaPunchBp.process(subMidRef)
             val absCp = abs(cpBp)
             val nightScale = if (frame.nightModeActive) 0.35 else 1.0
             sfxLoFast += (if (absCp > sfxLoFast) sfxLoFastAtk else sfxLoFastRel) * (absCp - sfxLoFast)
@@ -489,9 +496,9 @@ class SubBass : DspStage {
         }
         // [LOOP 10 v2] Clean Deep Tablet Bass (60-138 Hz phase-coherent; strictly non-vocal Music/SFX, zero <48 Hz excursion)
         if (spkNext) {
-            // Keep cbFund strictly on zero-latency frame.mid (+20 deg constructive phase across 60-138 Hz) and
+            // Keep cbFund strictly on zero-latency subMidRef (+20 deg constructive phase across 60-138 Hz) and
             // apply the STFT spectral-masked non-vocal bass ratio via stemBassNonVocEnv to avoid 21.3 ms comb dips
-            val cbFund = cleanBassLpf.process(cleanBassHpf1.process(frame.mid))
+            val cbFund = cleanBassLpf.process(cleanBassHpf1.process(subMidRef))
             val absCbFund = abs(cbFund)
             cleanBassFundEnv += (if (absCbFund > cleanBassFundEnv) excAtk else excRel) * (absCbFund - cleanBassFundEnv)
             val absStemBass = abs(frame.stemBassNonVocAudio)

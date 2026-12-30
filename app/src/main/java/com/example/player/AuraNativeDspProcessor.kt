@@ -101,6 +101,7 @@ class AuraNativeDspProcessor(
         val roomEqBandsRightDb: List<Float>? = null,
         val roomLrGainTrimDb: Float = 0f,
         val roomLrDelayMicros: Float = 0f,
+        val surfaceMode: com.example.data.AuraSurfaceMode = com.example.data.AuraSurfaceMode.NEUTRAL,
         val neuralBassDepth: Float = 1.00f,
         val neuralVoiceRemix: Float = 1.00f,
         val systemDspCompat: Boolean = false,
@@ -157,7 +158,12 @@ class AuraNativeDspProcessor(
                     tuneEnvDb = settings.tuneEnvDb,
                     strictAbReference = settings.strictAbReference,
                     roomEqBandsDb = settings.roomEqBandsDb,
+                    roomEqBandsLeftDb = settings.roomEqBandsLeftDb,
+                    roomEqBandsRightDb = settings.roomEqBandsRightDb,
+                    roomLrGainTrimDb = settings.roomLrGainTrimDb,
+                    roomLrDelayMicros = settings.roomLrDelayMicros,
                     roomEqEnabled = settings.roomEqEnabled,
+                    surfaceMode = settings.surfaceMode,
                     sceneRespiration = settings.sceneRespiration,
                     liveHeadActive = useLivePose,
                     liveFaceDetected = if (useLivePose) liveHeadPose.faceDetected else true,
@@ -334,6 +340,7 @@ class AuraNativeDspProcessor(
             lrGainTrimDb = cfg.roomLrGainTrimDb,
             lrDelayMicros = cfg.roomLrDelayMicros,
         )
+        chain.limiter.configureSurfaceMode(cfg.surfaceMode)
         val outCh = if (channelCount >= 2) 2 else 1
         return if (outCh == inputAudioFormat.channelCount && outEncoding == inputAudioFormat.encoding) {
             inputAudioFormat
@@ -400,6 +407,7 @@ class AuraNativeDspProcessor(
             lrGainTrimDb = cfg.roomLrGainTrimDb,
             lrDelayMicros = cfg.roomLrDelayMicros,
         )
+        chain.limiter.configureSurfaceMode(cfg.surfaceMode)
 
         val inBytesPerSample = when (encoding) {
             C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_32BIT -> 4
@@ -695,6 +703,10 @@ class AuraNativeDspProcessor(
         f.xtcLoLpA = xtcLoLpA
         f.xtcHiLpA = xtcHiLpA
         f.xtcTauS = xtcTauS
+        f.spkHalfMeters = spkHalf
+        f.distMeters = dCl
+        f.headOffsetMeters = hx
+        f.xtcCalOffsetSec = calOffS
         f.xtcHiCpuFade = if (cpuGuard.qualityTier >= 2) 0.35 else 1.0
         f.punchScale = punchScale
         f.impactAttackMs = atkMs
@@ -835,12 +847,12 @@ class AuraNativeDspProcessor(
                 1 -> {
                     rawL = readSample(frameBuf, inEnc)
                     rawR = rawL
-                    f.hasDiscreteMultichannel = false; f.fc = 0.0; f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
+                    f.hasDiscreteMultichannel = false; f.frontL = 0.0; f.frontR = 0.0; f.fc = 0.0; f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
                 }
                 2 -> {
                     rawL = readSample(frameBuf, inEnc)
                     rawR = readSample(frameBuf, inEnc)
-                    f.hasDiscreteMultichannel = false; f.fc = 0.0; f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
+                    f.hasDiscreteMultichannel = false; f.frontL = 0.0; f.frontR = 0.0; f.fc = 0.0; f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
                 }
                 3 -> {
                     // 3.0 (FL, FR, FC)
@@ -850,7 +862,7 @@ class AuraNativeDspProcessor(
                     val c = 0.70710678 * fc
                     rawL = (fl + c) * 0.70710678
                     rawR = (fr + c) * 0.70710678
-                    f.hasDiscreteMultichannel = false; f.fc = 0.0; f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
+                    f.hasDiscreteMultichannel = false; f.frontL = 0.0; f.frontR = 0.0; f.fc = 0.0; f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
                 }
                 4 -> {
                     // 4.0 Quad (FL, FR, BL, BR)
@@ -860,7 +872,7 @@ class AuraNativeDspProcessor(
                     val br = readSample(frameBuf, inEnc)
                     rawL = (fl + 0.70710678 * bl) * 0.70710678
                     rawR = (fr + 0.70710678 * br) * 0.70710678
-                    f.hasDiscreteMultichannel = false; f.fc = 0.0; f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
+                    f.hasDiscreteMultichannel = false; f.frontL = 0.0; f.frontR = 0.0; f.fc = 0.0; f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
                 }
                 5 -> {
                     // 5.0 (FL, FR, FC, BL, BR)
@@ -872,10 +884,10 @@ class AuraNativeDspProcessor(
                     val c = 0.70710678 * fc
                     rawL = (fl + c + 0.70710678 * bl) * 0.62
                     rawR = (fr + c + 0.70710678 * br) * 0.62
-                    f.hasDiscreteMultichannel = false; f.fc = 0.0; f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
+                    f.hasDiscreteMultichannel = false; f.frontL = 0.0; f.frontR = 0.0; f.fc = 0.0; f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
                 }
                 6 -> {
-                    // ITU-R BS.775 5.1 (FL, FR, FC, LFE, BL/SL, BR/SR) -> Stereo + discrete stems for NEXT/CUSTOM
+                    // ITU-R BS.775 5.1 (FL, FR, FC, LFE, BL/SL, BR/SR) -> Stereo downmix + exact BS.775-scaled discrete stems
                     val fl = readSample(frameBuf, inEnc)
                     val fr = readSample(frameBuf, inEnc)
                     val fc = readSample(frameBuf, inEnc)
@@ -886,10 +898,12 @@ class AuraNativeDspProcessor(
                     rawL = (fl + cMix + 0.70710678 * sl) * 0.58
                     rawR = (fr + cMix + 0.70710678 * sr) * 0.58
                     f.hasDiscreteMultichannel = true
-                    f.fc = fc * 0.58
-                    f.lfe = lfe * 0.58
-                    f.surL = sl * 0.58
-                    f.surR = sr * 0.58
+                    f.frontL = fl * 0.58
+                    f.frontR = fr * 0.58
+                    f.fc = 0.70710678 * fc * 0.58
+                    f.lfe = 0.50 * lfe * 0.58
+                    f.surL = 0.70710678 * sl * 0.58
+                    f.surR = 0.70710678 * sr * 0.58
                 }
                 7 -> {
                     // 6.1 (FL, FR, FC, LFE, BC, SL, SR)
@@ -904,13 +918,15 @@ class AuraNativeDspProcessor(
                     rawL = (fl + cMix + 0.70710678 * sl) * 0.55
                     rawR = (fr + cMix + 0.70710678 * sr) * 0.55
                     f.hasDiscreteMultichannel = true
-                    f.fc = fc * 0.55
-                    f.lfe = lfe * 0.55
-                    f.surL = (sl + 0.5 * bc) * 0.55
-                    f.surR = (sr + 0.5 * bc) * 0.55
+                    f.frontL = fl * 0.55
+                    f.frontR = fr * 0.55
+                    f.fc = 0.70710678 * fc * 0.55
+                    f.lfe = 0.50 * lfe * 0.55
+                    f.surL = (0.70710678 * sl + 0.50 * bc) * 0.55
+                    f.surR = (0.70710678 * sr + 0.50 * bc) * 0.55
                 }
                 else -> {
-                    // ITU-R BS.775 7.1 (FL, FR, FC, LFE, BL, BR, SL, SR) -> Stereo + discrete stems
+                    // ITU-R BS.775 7.1 (FL, FR, FC, LFE, BL, BR, SL, SR) -> Stereo downmix + exact BS.775-scaled discrete stems
                     val fl = readSample(frameBuf, inEnc)
                     val fr = readSample(frameBuf, inEnc)
                     val fc = readSample(frameBuf, inEnc)
@@ -923,10 +939,12 @@ class AuraNativeDspProcessor(
                     rawL = (fl + cMix + 0.58 * (sl + bl)) * 0.52
                     rawR = (fr + cMix + 0.58 * (sr + br)) * 0.52
                     f.hasDiscreteMultichannel = true
-                    f.fc = fc * 0.52
-                    f.lfe = lfe * 0.52
-                    f.surL = (sl + 0.70710678 * bl) * 0.52
-                    f.surR = (sr + 0.70710678 * br) * 0.52
+                    f.frontL = fl * 0.52
+                    f.frontR = fr * 0.52
+                    f.fc = 0.70710678 * fc * 0.52
+                    f.lfe = 0.50 * lfe * 0.52
+                    f.surL = 0.58 * (sl + bl) * 0.52
+                    f.surR = 0.58 * (sr + br) * 0.52
                 }
             }
 

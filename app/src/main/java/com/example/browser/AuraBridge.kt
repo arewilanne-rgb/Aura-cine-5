@@ -514,9 +514,21 @@ class AuraBridge(
             put("ab", abJson)
             put("s8uCal", s.tabS8UltraCalEnabled)
             put("roomEqOn", s.roomEqEnabled)
+            val safeRoomEqSym = com.example.data.AuraSettings.sanitizeRoomEqBands(s.roomEqBandsDb)
+            val safeRoomEqL = com.example.data.AuraSettings.sanitizeRoomEqBands(s.roomEqBandsLeftDb ?: s.roomEqBandsDb)
+            val safeRoomEqR = com.example.data.AuraSettings.sanitizeRoomEqBands(s.roomEqBandsRightDb ?: s.roomEqBandsDb)
             put("roomEq", org.json.JSONArray().apply {
-                com.example.data.AuraSettings.sanitizeRoomEqBands(s.roomEqBandsDb).forEach { put(it.toDouble()) }
+                safeRoomEqSym.forEach { put(it.toDouble()) }
             })
+            put("roomEqL", org.json.JSONArray().apply {
+                safeRoomEqL.forEach { put(it.toDouble()) }
+            })
+            put("roomEqR", org.json.JSONArray().apply {
+                safeRoomEqR.forEach { put(it.toDouble()) }
+            })
+            put("roomLrGainDb", s.roomLrGainTrimDb.coerceIn(-2.0f, 2.0f).toDouble())
+            put("roomLrDelayUs", s.roomLrDelayMicros.coerceIn(-1500f, 1500f).toDouble())
+            put("surfaceMode", s.surfaceMode.wireValue)
             put("sysDspCompat", s.systemDspCompat)
             put("systemDspConflict", device.systemDspConflict)
             put("systemDspLabel", device.systemDspLabel)

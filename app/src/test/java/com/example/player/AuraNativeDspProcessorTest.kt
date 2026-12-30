@@ -2618,10 +2618,12 @@ class AuraNativeDspProcessorTest {
             hiNext > hiV66 * 1.18,
         )
 
-        // Frequency-dependent head-shadow ITD + ILD: off-center head (+14 cm) creates stronger L/R asymmetry at 3.2 kHz than 420 Hz
+        // Frequency-dependent head-shadow ITD + ILD: off-center head (+14 cm) creates stronger L/R asymmetry delta at 3.2 kHz than 420 Hz
         val cfgHeadRight = cfgNext.copy(headOffsetMeters = 0.14f)
-        val asymLo = abs(lrRatio(runProcessorFloat(cfgHeadRight, lowMidWide)) - 1.0)
-        val asymHi = abs(lrRatio(runProcessorFloat(cfgHeadRight, hiPresWide)) - 1.0)
+        val baseLo = lrRatio(runProcessorFloat(cfgNext, lowMidWide))
+        val baseHi = lrRatio(runProcessorFloat(cfgNext, hiPresWide))
+        val asymLo = abs(lrRatio(runProcessorFloat(cfgHeadRight, lowMidWide)) - baseLo)
+        val asymHi = abs(lrRatio(runProcessorFloat(cfgHeadRight, hiPresWide)) - baseHi)
         assertTrue(
             "Off-center head (+14 cm) must apply stronger head-shadow asymmetry at 3.2 kHz ($asymHi) than 420 Hz ($asymLo)",
             asymHi > asymLo * 1.5 && asymHi > 0.05,

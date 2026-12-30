@@ -6,9 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.log10
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -491,5 +493,236 @@ class SpatialAndHrirTest {
             "Stereo-linked saturation must preserve linear L/R RMS ratio (linRatio=$linRatio, satRatio=$satRatio)",
             abs(satRatio - linRatio) < 0.03,
         )
+    }
+
+    @Test
+    fun nativeStereoDipole2x2SeparatesAndControlsCombRipple() {
+        val sp = Spatial().apply { prepare(sampleRate) }
+        val d = 0.55
+        val spkHalf = 0.163
+        sp.rebuildXtcStereoDipole(d = d, hx = 0.0, spkHalf = spkHalf, calOffS = 0.0, isLand = true, s8uCal = true)
+        val kTaps = sp.sdTapCount()
+        assertEquals("48 kHz Stereo-Dipole FIR must be 64 taps", 64, kTaps)
+
+        // Exact Brown-Duda + Woodworth 2x2 acoustic plant evaluator (identical to WebView TEST 1)
+        fun evalPlantBand(hxEval: Double, baffleUs: Double = 16.0): Pair<Double, Double> {
+            val c = 343.0; val a = 0.0875; val inv2w0 = a / (2.0 * c)
+            val twoPi = 2.0 * PI; val halfPi = 0.5 * PI; val thMax = 2.6179938779914944
+            val tRef = d / c
+            val dx0 = -spkHalf - hxEval; val dx1 = spkHalf - hxEval
+            val r0 = hypot(dx0, d); val r1 = hypot(dx1, d)
+            val az0 = atan2(dx0, d); val az1 = atan2(dx1, d)
+            fun mkTh(az: Double, right: Boolean): Double {
+                var th = abs((if (right) halfPi else -halfPi) - az)
+                if (th > PI) th = twoPi - th
+                return th
+            }
+            fun lag(th: Double): Double = if (th < halfPi) -(a / c) * cos(th) else (a / c) * (th - halfPi)
+            val th00 = mkTh(az0, false); val th01 = mkTh(az1, false)
+            val th10 = mkTh(az0, true); val th11 = mkTh(az1, true)
+            val al00 = 1.05 + 0.95 * cos(min(th00, thMax) / thMax * PI)
+            val al01 = 1.05 + 0.95 * cos(min(th01, thMax) / thMax * PI)
+            val al10 = 1.05 + 0.95 * cos(min(th10, thMax) / thMax * PI)
+            val al11 = 1.05 + 0.95 * cos(min(th11, thMax) / thMax * PI)
+            val t00 = r0 / c + lag(th00) - tRef; val g00 = d / r0
+            val t01 = r1 / c + lag(th01) - tRef + baffleUs * 1e-6; val g01 = d / r1
+            val t10 = r0 / c + lag(th10) - tRef + baffleUs * 1e-6; val g10 = d / r0
+            val t11 = r1 / c + lag(th11) - tRef; val g11 = d / r1
+
+            fun evalH(al: Double, g: Double, tau: Double, fHz: Double): Pair<Double, Double> {
+                val w = twoPi * fHz; val x = w * inv2w0; val x2 = x * x; val invDd = 1.0 / (1.0 + x2)
+                val hr = (1.0 + al * x2) * invDd; val hi = (al * x - x) * invDd
+                val cs = cos(w * tau); val sn = -sin(w * tau)
+                return Pair(g * (hr * cs - hi * sn), g * (hr * sn + hi * cs))
+            }
+
+            var sepSum = 0.0; var sepCnt = 0
+            var minEarDb = 1e9; var maxEarDb = -1e9
+            var fHz = 200.0
+            while (fHz <= 3500.0) {
+                var dRe = 0.0; var dIm = 0.0
+                for (n in 0 until kTaps) {
+                    val ang = -twoPi * fHz * n / sampleRate
+                    val tap = sp.sdTapL(n)
+                    dRe += tap * cos(ang)
+                    dIm += tap * sin(ang)
+                }
+                val (h00Re, h00Im) = evalH(al00, g00, t00, fHz)
+                val (h01Re, h01Im) = evalH(al01, g01, t01, fHz)
+                val (h10Re, h10Im) = evalH(al10, g10, t10, fHz)
+                val (h11Re, h11Im) = evalH(al11, g11, t11, fHz)
+                val oLRe = 1.0 + 0.5 * dRe; val oLIm = 0.5 * dIm
+                val oRRe = -0.5 * dRe; val oRIm = -0.5 * dIm
+                val eLRe = (h00Re * oLRe - h00Im * oLIm) + (h01Re * oRRe - h01Im * oRIm)
+                val eLIm = (h00Re * oLIm + h00Im * oLRe) + (h01Re * oRIm + h01Im * oRRe)
+                val eRRe = (h10Re * oLRe - h10Im * oLIm) + (h11Re * oRRe - h11Im * oRIm)
+                val eRIm = (h10Re * oLIm + h10Im * oLRe) + (h11Re * oRIm + h11Im * oRRe)
+                val magL = hypot(eLRe, eLIm) + 1e-12
+                val magR = hypot(eRRe, eRIm) + 1e-12
+                if (fHz in 350.0..1400.0) {
+                    sepSum += 20.0 * log10(magL / magR)
+                    sepCnt++
+                }
+                if (fHz in 2000.0..3500.0) {
+                    val magH00 = hypot(h00Re, h00Im) + 1e-12
+                    val dbRel = 20.0 * log10(magL / magH00)
+                    if (dbRel < minEarDb) minEarDb = dbRel
+                    if (dbRel > maxEarDb) maxEarDb = dbRel
+                }
+                fHz += 25.0
+            }
+            return Pair(sepSum / sepCnt, maxEarDb - minEarDb)
+        }
+
+        val (sep0, rip0) = evalPlantBand(0.0)
+        val (sep4p, rip4p) = evalPlantBand(0.04)
+        val (sep4m, rip4m) = evalPlantBand(-0.04)
+        val sep4Avg = 0.5 * (sep4p + sep4m)
+        val rip4Max = maxOf(rip4p, rip4m)
+        assertTrue("Stereo-Dipole 0 cm avg sep (350-1400 Hz) must be >= 7.5 dB (got $sep0 dB)", sep0 >= 7.5)
+        assertTrue("Stereo-Dipole 0 cm comb ripple (2-3.5 kHz) must be <= 3.8 dB (got $rip0 dB)", rip0 <= 3.8)
+        assertTrue("Stereo-Dipole ±4 cm avg sep must be >= 6.0 dB (got $sep4Avg dB)", sep4Avg >= 6.0)
+        assertTrue("Stereo-Dipole ±4 cm max comb ripple (2-3.5 kHz) must be <= 3.8 dB (got $rip4Max dB)", rip4Max <= 3.8)
+    }
+
+    @Test
+    fun discrete51CenterBypassesXtcAndFdn() {
+        val chain = DspChain().apply { prepare(sampleRate) }
+        val f = chain.frame
+        f.calMode = AuraCalMode.NEXT
+        f.isNextOrCustom = true
+        f.isExternalEffective = false
+        f.widthGainSm = 1.38
+        f.roomMixSm = 0.22
+        f.rearMixSm = 0.35
+        f.domeMixSm = 0.32
+        f.xtcMixSm = 0.62
+        f.subBoostSm = 0.30
+        f.midGainSm = 1.06
+        f.lookOutGainLinSm = 1.0
+        f.abGainLinSm = 1.0
+        f.wetSmooth = 1.0
+        f.fdnCpuFade = 1.0
+        f.xtcCpuFade = 1.0
+        f.xtcHiCpuFade = 1.0
+        chain.ensureFilters(
+            calMode = AuraCalMode.NEXT,
+            look = com.example.data.AuraSoundLook.AUTO,
+            space = com.example.data.AuraSpaceMode.AURA,
+            voice = 0.65f,
+            immersion = 0.80f,
+            heightSound = true,
+            calSighDetail = 1.0f,
+            calAmbClarity = 1.0f,
+            deviceProfile = DeviceProfileSpec.TAB_S8_ULTRA,
+        )
+
+        var maxXtc = 0.0
+        var maxFdn = 0.0
+        var maxDome = 0.0
+        var midEnergy = 0.0
+        var otherEnergy = 0.0
+        val total = 4800
+        for (n in 0 until total) {
+            val t = n.toDouble() / sampleRate
+            val fcRaw = 0.32 * sin(2.0 * PI * 900.0 * t) + 0.14 * sin(2.0 * PI * 2100.0 * t)
+            val fcScaled = 0.70710678 * fcRaw * 0.58
+            f.hasDiscreteMultichannel = true
+            f.frontL = 0.0; f.frontR = 0.0
+            f.fc = fcScaled
+            f.lfe = 0.0; f.surL = 0.0; f.surR = 0.0
+            chain.processSample(
+                rawL = fcScaled,
+                rawR = fcScaled,
+                effPlaneSep = 1.0,
+                effAmb = 1.0,
+                voiceSetting = 0.65,
+                reducedCpuTier = false,
+            )
+            maxXtc = maxOf(maxXtc, abs(f.xtcAddL), abs(f.xtcAddR))
+            maxFdn = maxOf(maxFdn, abs(f.fdnSigL), abs(f.fdnSigR))
+            maxDome = maxOf(maxDome, abs(f.domeSigL), abs(f.domeSigR))
+            if (n >= 480) {
+                midEnergy += f.midOut * f.midOut
+                val nonMidL = f.sideBase + f.extraSide + f.xtcAddL + f.rL + f.fdnSigL + f.rearSigL + f.domeSigL + f.subTotalL
+                val nonMidR = -f.sideBase - f.extraSide + f.xtcAddR + f.rR + f.fdnSigR + f.rearSigR + f.domeSigR + f.subTotalR
+                otherEnergy += 0.5 * (nonMidL * nonMidL + nonMidR * nonMidR)
+            }
+        }
+        val midShare = midEnergy / (midEnergy + otherEnergy + 1e-18)
+        assertEquals("Discrete 5.1 FC must generate exact 0.0 XTC", 0.0, maxXtc, 1e-12)
+        assertEquals("Discrete 5.1 FC must generate exact 0.0 FDN", 0.0, maxFdn, 1e-12)
+        assertEquals("Discrete 5.1 FC must generate exact 0.0 Dome", 0.0, maxDome, 1e-12)
+        assertTrue("Discrete 5.1 FC must keep > 99% energy on midOut (got ${midShare * 100}%)", midShare > 0.99)
+    }
+
+    @Test
+    fun discrete51LfeFeedsSubBassOnly() {
+        val chain = DspChain().apply { prepare(sampleRate) }
+        val f = chain.frame
+        f.calMode = AuraCalMode.NEXT
+        f.isNextOrCustom = true
+        f.isExternalEffective = false
+        f.widthGainSm = 1.38
+        f.roomMixSm = 0.22
+        f.rearMixSm = 0.35
+        f.domeMixSm = 0.32
+        f.xtcMixSm = 0.62
+        f.subBoostSm = 0.32
+        f.midGainSm = 1.06
+        f.lookOutGainLinSm = 1.0
+        f.abGainLinSm = 1.0
+        f.wetSmooth = 1.0
+        f.fdnCpuFade = 1.0
+        f.xtcCpuFade = 1.0
+        f.xtcHiCpuFade = 1.0
+        chain.ensureFilters(
+            calMode = AuraCalMode.NEXT,
+            look = com.example.data.AuraSoundLook.AUTO,
+            space = com.example.data.AuraSpaceMode.AURA,
+            voice = 0.65f,
+            immersion = 0.80f,
+            heightSound = true,
+            calSighDetail = 1.0f,
+            calAmbClarity = 1.0f,
+            deviceProfile = DeviceProfileSpec.TAB_S8_ULTRA,
+        )
+
+        var maxMid = 0.0
+        var maxSpatial = 0.0
+        var subEnergy = 0.0
+        val total = 4800
+        for (n in 0 until total) {
+            val t = n.toDouble() / sampleRate
+            val lfeRaw = 0.45 * sin(2.0 * PI * 65.0 * t)
+            val lfeScaled = 0.50 * lfeRaw * 0.58
+            f.hasDiscreteMultichannel = true
+            f.frontL = 0.0; f.frontR = 0.0; f.fc = 0.0
+            f.lfe = lfeScaled
+            f.surL = 0.0; f.surR = 0.0
+            chain.processSample(
+                rawL = lfeScaled,
+                rawR = lfeScaled,
+                effPlaneSep = 1.0,
+                effAmb = 1.0,
+                voiceSetting = 0.65,
+                reducedCpuTier = false,
+            )
+            maxMid = maxOf(maxMid, abs(f.midOut))
+            maxSpatial = maxOf(
+                maxSpatial,
+                abs(f.xtcAddL), abs(f.xtcAddR),
+                abs(f.rL), abs(f.rR),
+                abs(f.fdnSigL), abs(f.fdnSigR),
+                abs(f.rearSigL), abs(f.rearSigR),
+                abs(f.domeSigL), abs(f.domeSigR),
+            )
+            if (n >= 480) {
+                subEnergy += 0.5 * (f.subTotalL * f.subTotalL + f.subTotalR * f.subTotalR)
+            }
+        }
+        assertEquals("Discrete 5.1 LFE must have ZERO leak into VocalPlane midOut", 0.0, maxMid, 1e-12)
+        assertEquals("Discrete 5.1 LFE must have ZERO leak into Spatial (XTC/ER/FDN/Rear/Dome)", 0.0, maxSpatial, 1e-12)
+        assertTrue("Discrete 5.1 LFE must deliver active sub-bass on SubBass (subEnergy=$subEnergy)", subEnergy > 15.0)
     }
 }

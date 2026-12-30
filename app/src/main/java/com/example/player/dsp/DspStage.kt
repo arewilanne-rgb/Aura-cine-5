@@ -331,6 +331,10 @@ class DspFrame {
     var xtcLoLpA: Double = 0.13
     var xtcHiLpA: Double = 0.54
     var xtcTauS: Double = 0.000137
+    var spkHalfMeters: Double = 0.163
+    var distMeters: Double = 0.55
+    var headOffsetMeters: Double = 0.0
+    var xtcCalOffsetSec: Double = 0.0
     var hrtfXfGainSm: Double = 0.0
     var hrtfConchaMixSm: Double = 0.0
     var subBoostSm: Double = 0.0
@@ -383,8 +387,10 @@ class DspFrame {
     var stftOrchComplex: Double = 0.0
     var quietFloorGate: Double = 1.0
 
-    // Discrete 5.1 / 6.1 / 7.1 stems (zero-alloc; active only when inCh >= 6 && isNextOrCustom)
+    // Discrete 5.1 / 6.1 / 7.1 stems (zero-alloc; BS.775-scaled; active only when inCh >= 6 && isNextOrCustom)
     var hasDiscreteMultichannel: Boolean = false
+    var frontL: Double = 0.0
+    var frontR: Double = 0.0
     var fc: Double = 0.0
     var lfe: Double = 0.0
     var surL: Double = 0.0
@@ -477,6 +483,8 @@ class DspFrame {
     var xtcAddR: Double = 0.0
     var rL: Double = 0.0
     var rR: Double = 0.0
+    var fdnSigL: Double = 0.0
+    var fdnSigR: Double = 0.0
     var rearSigL: Double = 0.0
     var rearSigR: Double = 0.0
     var domeSigL: Double = 0.0

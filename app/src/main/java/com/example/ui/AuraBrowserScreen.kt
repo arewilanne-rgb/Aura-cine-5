@@ -792,10 +792,13 @@ fun AuraBrowserScreen(
             onToggleTabS8UltraCal = viewModel::toggleTabS8UltraCal,
             onSelectDeviceProfile = viewModel::setDeviceProfile,
             onToggleRoomEq = viewModel::toggleRoomEq,
+            onSelectSurfaceMode = viewModel::setSurfaceMode,
+            onRoomLrGainTrimChange = viewModel::setRoomLrGainTrimDb,
+            onRoomLrDelayMicrosChange = viewModel::setRoomLrDelayMicros,
             onToggleLiveHeadTracking = ::requestToggleLiveHeadTracking,
             onSelectSceneRespiration = viewModel::setSceneRespiration,
             onCalibrationRunningChanged = viewModel::setCalibrationRunning,
-            onSaveCalibration = { dist, spkHalf, hrtf, room, headOffset, xtcCalUs, roomEqBands, roomEqEnabled ->
+            onSaveCalibration = { dist, spkHalf, hrtf, room, headOffset, xtcCalUs, roomEqBands, roomEqEnabled, roomEqLeft, roomEqRight, lrGainDb, lrDelayUs ->
                 viewModel.saveCalibration(
                     dist = dist,
                     spkHalfMeters = spkHalf,
@@ -805,6 +808,10 @@ fun AuraBrowserScreen(
                     xtcCalOffsetUs = xtcCalUs,
                     roomEqBandsDb = roomEqBands,
                     roomEqEnabled = roomEqEnabled,
+                    roomEqBandsLeftDb = roomEqLeft,
+                    roomEqBandsRightDb = roomEqRight,
+                    roomLrGainTrimDb = lrGainDb,
+                    roomLrDelayMicros = lrDelayUs,
                 )
             },
             onCalVoiceBodyChange = viewModel::setCalVoiceBody,

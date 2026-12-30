@@ -81,6 +81,7 @@ import com.example.data.AuraCalMode
 import com.example.data.AuraDeviceProfile
 import com.example.data.AuraSettings
 import com.example.data.AuraSpaceMode
+import com.example.data.AuraSurfaceMode
 import com.example.data.LiveHeadPose
 import com.example.player.AcousticRoomCalibrator
 import com.example.player.CalibrationAudioEngine
@@ -105,6 +106,10 @@ private data class CalibrationSnapshot(
     val hrtfProfile: Int,
     val roomEqBandsDb: List<Float>,
     val roomEqEnabled: Boolean,
+    val roomEqBandsLeftDb: List<Float>? = null,
+    val roomEqBandsRightDb: List<Float>? = null,
+    val roomLrGainTrimDb: Float = 0f,
+    val roomLrDelayMicros: Float = 0f,
 )
 
 private data class AutoCalibrationReport(
@@ -141,6 +146,9 @@ fun AuraCalibrationWizardCard(
     isLandscape: Boolean,
     liveHeadPose: LiveHeadPose,
     onToggleRoomEq: (Boolean) -> Unit,
+    onSelectSurfaceMode: (AuraSurfaceMode) -> Unit = {},
+    onRoomLrGainTrimChange: (Float) -> Unit = {},
+    onRoomLrDelayMicrosChange: (Float) -> Unit = {},
     onToggleLiveHeadTracking: (Boolean) -> Unit,
     onCalibrationRunningChanged: (Boolean) -> Unit,
     onSaveCalibration: (
@@ -152,6 +160,10 @@ fun AuraCalibrationWizardCard(
         xtcCalOffsetUs: Float?,
         roomEqBandsDb: List<Float>?,
         roomEqEnabled: Boolean?,
+        roomEqBandsLeftDb: List<Float>?,
+        roomEqBandsRightDb: List<Float>?,
+        roomLrGainTrimDb: Float?,
+        roomLrDelayMicros: Float?,
     ) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -283,6 +295,10 @@ fun AuraCalibrationWizardCard(
             hrtfProfile = settings.hrtfProfile.coerceIn(-1, 2),
             roomEqBandsDb = settings.roomEqBandsDb,
             roomEqEnabled = settings.roomEqEnabled,
+            roomEqBandsLeftDb = settings.roomEqBandsLeftDb,
+            roomEqBandsRightDb = settings.roomEqBandsRightDb,
+            roomLrGainTrimDb = settings.roomLrGainTrimDb,
+            roomLrDelayMicros = settings.roomLrDelayMicros,
         )
 
         autoJob = scope.launch {
@@ -349,6 +365,10 @@ fun AuraCalibrationWizardCard(
                     val finalRoom = if (micOk) acousticResult.recommendedRoom else beforeSnap.room
                     val finalXtcTrim = if (micOk) acousticResult.xtcCalOffsetUs else beforeSnap.xtcCalOffsetUs
                     val finalRoomEqBands = if (micOk) acousticResult.roomEqBandsDb else beforeSnap.roomEqBandsDb
+                    val finalRoomEqLeft = if (micOk) acousticResult.roomEqBandsLeftDb else beforeSnap.roomEqBandsLeftDb
+                    val finalRoomEqRight = if (micOk) acousticResult.roomEqBandsRightDb else beforeSnap.roomEqBandsRightDb
+                    val finalLrGainDb = if (micOk) acousticResult.lrGainTrimDb else beforeSnap.roomLrGainTrimDb
+                    val finalLrDelayUs = if (micOk) acousticResult.lrDelayMicros else beforeSnap.roomLrDelayMicros
                     val finalRoomEqEnabled = if (micOk) true else beforeSnap.roomEqEnabled
                     val finalSpkHalf = beforeSnap.spkHalf
 
@@ -361,6 +381,10 @@ fun AuraCalibrationWizardCard(
                         if (micOk) finalXtcTrim else null,
                         if (micOk) finalRoomEqBands else null,
                         if (micOk) finalRoomEqEnabled else null,
+                        if (micOk) finalRoomEqLeft else null,
+                        if (micOk) finalRoomEqRight else null,
+                        if (micOk) finalLrGainDb else null,
+                        if (micOk) finalLrDelayUs else null,
                     )
 
                     val partialNote = when {
@@ -382,6 +406,10 @@ fun AuraCalibrationWizardCard(
                             hrtfProfile = beforeSnap.hrtfProfile,
                             roomEqBandsDb = finalRoomEqBands,
                             roomEqEnabled = finalRoomEqEnabled,
+                            roomEqBandsLeftDb = finalRoomEqLeft,
+                            roomEqBandsRightDb = finalRoomEqRight,
+                            roomLrGainTrimDb = finalLrGainDb,
+                            roomLrDelayMicros = finalLrDelayUs,
                         ),
                         isHeadphoneRun = false,
                         outputLabel = outputNow.displayLabel,
@@ -480,6 +508,10 @@ fun AuraCalibrationWizardCard(
                         chosenHrtf,
                         null,
                         if (camOk) measuredHeadOffset else null,
+                        null,
+                        null,
+                        null,
+                        null,
                         null,
                         null,
                         null,
@@ -950,6 +982,10 @@ fun AuraCalibrationWizardCard(
                                     b.xtcCalOffsetUs,
                                     b.roomEqBandsDb,
                                     b.roomEqEnabled,
+                                    b.roomEqBandsLeftDb,
+                                    b.roomEqBandsRightDb,
+                                    b.roomLrGainTrimDb,
+                                    b.roomLrDelayMicros,
                                 )
                                 lastReport = null
                                 statusNotice = "Réglages précédents rétablis"
@@ -1130,6 +1166,86 @@ fun AuraCalibrationWizardCard(
                 }
             }
 
+            // Physical Surface Acoustic Profile (NEUTRAL = exact 0.00e+0 bypass; speakers Next/Custom only)
+            val surfaceActiveNow = settings.surfaceMode != AuraSurfaceMode.NEUTRAL && !detectedOutput.isHeadphonesOrExternal
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (surfaceActiveNow) {
+                    colorScheme.secondaryContainer.copy(alpha = 0.42f)
+                } else {
+                    colorScheme.surface.copy(alpha = 0.70f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (surfaceActiveNow) colorScheme.secondary.copy(alpha = 0.55f) else colorScheme.outlineVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.surface_mode_title),
+                            style = typography.labelLarge,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(
+                                if (detectedOutput.isHeadphonesOrExternal) {
+                                    R.string.surface_mode_headphones
+                                } else {
+                                    R.string.surface_mode_subtitle
+                                }
+                            ),
+                            style = typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    val surfacePairs = listOf(
+                        listOf(
+                            AuraSurfaceMode.NEUTRAL to stringResource(R.string.surface_mode_neutral),
+                            AuraSurfaceMode.TABLE to stringResource(R.string.surface_mode_table),
+                        ),
+                        listOf(
+                            AuraSurfaceMode.BED_SOFA to stringResource(R.string.surface_mode_bed_sofa),
+                            AuraSurfaceMode.HANDHELD to stringResource(R.string.surface_mode_handheld),
+                        ),
+                    )
+                    surfacePairs.forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { (mode, label) ->
+                                FilterChip(
+                                    selected = settings.surfaceMode == mode,
+                                    onClick = { onSelectSurfaceMode(mode) },
+                                    label = {
+                                        Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = colorScheme.secondaryContainer,
+                                        selectedLabelColor = colorScheme.secondary,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("surface_mode_chip_${mode.wireValue}")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (statusNotice != null) {
                 Text(
                     text = statusNotice.orEmpty(),
@@ -1190,7 +1306,7 @@ fun AuraCalibrationWizardCard(
                             value = draftDist,
                             onValueChange = {
                                 draftDist = it
-                                onSaveCalibration(draftDist, draftSpkHalf, draftHrtf, null, null, draftXtcTrimUs, null, null)
+                                onSaveCalibration(draftDist, draftSpkHalf, draftHrtf, null, null, draftXtcTrimUs, null, null, null, null, null, null)
                             },
                             valueRange = 0.30f..1.10f,
                             colors = SliderDefaults.colors(
@@ -1221,7 +1337,7 @@ fun AuraCalibrationWizardCard(
                             value = draftSpkHalf,
                             onValueChange = {
                                 draftSpkHalf = it
-                                onSaveCalibration(draftDist, draftSpkHalf, draftHrtf, null, null, draftXtcTrimUs, null, null)
+                                onSaveCalibration(draftDist, draftSpkHalf, draftHrtf, null, null, draftXtcTrimUs, null, null, null, null, null, null)
                             },
                             valueRange = 0.065f..0.22f,
                             colors = SliderDefaults.colors(
@@ -1253,7 +1369,7 @@ fun AuraCalibrationWizardCard(
                             value = draftXtcTrimUs,
                             onValueChange = {
                                 draftXtcTrimUs = it
-                                onSaveCalibration(draftDist, draftSpkHalf, draftHrtf, null, null, draftXtcTrimUs, null, null)
+                                onSaveCalibration(draftDist, draftSpkHalf, draftHrtf, null, null, draftXtcTrimUs, null, null, null, null, null, null)
                             },
                             valueRange = -60f..60f,
                             colors = SliderDefaults.colors(
@@ -1265,6 +1381,78 @@ fun AuraCalibrationWizardCard(
                                 .fillMaxWidth()
                                 .testTag("cal_wizard_xtc_trim_slider")
                         )
+                    }
+
+                    // Fine manual L/R acoustic balance (-2.0..+2.0 dB) & micro-delay (-150..+150 us)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(text = stringResource(R.string.cal_wizard_lr_gain), style = typography.bodySmall)
+                            val gSign = if (settings.roomLrGainTrimDb >= 0f) "+" else ""
+                            Text(
+                                text = String.format(Locale.FRANCE, "%s%.1f dB", gSign, settings.roomLrGainTrimDb),
+                                style = typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = colorScheme.secondary
+                            )
+                        }
+                        Slider(
+                            value = settings.roomLrGainTrimDb.coerceIn(-2.0f, 2.0f),
+                            onValueChange = { onRoomLrGainTrimChange(it) },
+                            valueRange = -2.0f..2.0f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = colorScheme.secondary,
+                                activeTrackColor = colorScheme.secondary,
+                                inactiveTrackColor = colorScheme.surfaceContainerHighest,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cal_wizard_lr_gain_slider")
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(text = stringResource(R.string.cal_wizard_lr_delay), style = typography.bodySmall)
+                            val dSign = if (settings.roomLrDelayMicros >= 0f) "+" else ""
+                            Text(
+                                text = "$dSign${settings.roomLrDelayMicros.roundToInt()} µs",
+                                style = typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = colorScheme.secondary
+                            )
+                        }
+                        Slider(
+                            value = settings.roomLrDelayMicros.coerceIn(-150f, 150f),
+                            onValueChange = { onRoomLrDelayMicrosChange(it) },
+                            valueRange = -150f..150f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = colorScheme.secondary,
+                                activeTrackColor = colorScheme.secondary,
+                                inactiveTrackColor = colorScheme.surfaceContainerHighest,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cal_wizard_lr_delay_slider")
+                        )
+                    }
+
+                    if (abs(settings.roomLrGainTrimDb) > 0.05f || abs(settings.roomLrDelayMicros) > 1f) {
+                        OutlinedButton(
+                            onClick = {
+                                onRoomLrGainTrimChange(0f)
+                                onRoomLrDelayMicrosChange(0f)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("cal_wizard_lr_reset")
+                        ) {
+                            Text(text = stringResource(R.string.cal_wizard_lr_reset))
+                        }
                     }
 
                     val isXtcPlaying = manualPreviewMode == CalibrationAudioEngine.Mode.XTC_SPEAKERS
@@ -1327,7 +1515,7 @@ fun AuraCalibrationWizardCard(
                                     selected = draftHrtf == profId,
                                     onClick = {
                                         draftHrtf = profId
-                                        onSaveCalibration(draftDist, draftSpkHalf, draftHrtf, null, null, draftXtcTrimUs, null, null)
+                                        onSaveCalibration(draftDist, draftSpkHalf, draftHrtf, null, null, draftXtcTrimUs, null, null, null, null, null, null)
                                         statusNotice = "Profil HRTF ${hrtfLabel(profId)} enregistré"
                                     },
                                     label = {

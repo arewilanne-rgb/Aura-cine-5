@@ -832,6 +832,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         xtcCalOffsetUs: Float? = null,
         roomEqBandsDb: List<Float>? = null,
         roomEqEnabled: Boolean? = null,
+        roomEqBandsLeftDb: List<Float>? = null,
+        roomEqBandsRightDb: List<Float>? = null,
+        roomLrGainTrimDb: Float? = null,
+        roomLrDelayMicros: Float? = null,
     ) {
         val current = _uiState.value.settings
         val updated = current.copy(
@@ -842,6 +846,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             headOffsetMeters = headOffsetMeters?.coerceIn(-0.20f, 0.20f) ?: current.headOffsetMeters,
             xtcCalOffsetUs = xtcCalOffsetUs?.coerceIn(-60f, 60f) ?: current.xtcCalOffsetUs,
             roomEqBandsDb = roomEqBandsDb?.let { AuraSettings.sanitizeRoomEqBands(it) } ?: current.roomEqBandsDb,
+            roomEqBandsLeftDb = when {
+                roomEqBandsLeftDb != null -> AuraSettings.sanitizeRoomEqBands(roomEqBandsLeftDb)
+                roomEqBandsDb != null -> null
+                else -> current.roomEqBandsLeftDb
+            },
+            roomEqBandsRightDb = when {
+                roomEqBandsRightDb != null -> AuraSettings.sanitizeRoomEqBands(roomEqBandsRightDb)
+                roomEqBandsDb != null -> null
+                else -> current.roomEqBandsRightDb
+            },
+            roomLrGainTrimDb = roomLrGainTrimDb?.coerceIn(-2.0f, 2.0f) ?: current.roomLrGainTrimDb,
+            roomLrDelayMicros = roomLrDelayMicros?.coerceIn(-1500f, 1500f) ?: current.roomLrDelayMicros,
             roomEqEnabled = roomEqEnabled ?: current.roomEqEnabled,
         )
         _uiState.update { it.copy(settings = updated) }
@@ -849,6 +865,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.save(updated) }
     }
     fun toggleRoomEq(enabled: Boolean) = updateSettings { it.copy(roomEqEnabled = enabled) }
+    fun setSurfaceMode(mode: com.example.data.AuraSurfaceMode) = updateSettings { it.copy(surfaceMode = mode) }
+    fun setRoomLrGainTrimDb(db: Float) = updateSettings { it.copy(roomLrGainTrimDb = db.coerceIn(-2.0f, 2.0f)) }
+    fun setRoomLrDelayMicros(us: Float) = updateSettings { it.copy(roomLrDelayMicros = us.coerceIn(-1500f, 1500f)) }
     fun setSystemDspCompat(enabled: Boolean) = updateSettings { it.copy(systemDspCompat = enabled) }
     fun toggleLiveHeadTracking(enabled: Boolean) {
         updateSettings { it.copy(liveHeadTrackingEnabled = enabled) }

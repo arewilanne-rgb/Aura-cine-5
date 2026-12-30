@@ -330,6 +330,7 @@ fun AuraNativeOfflinePlayerScreen(
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
             .build()
 
         // Local offline media: keep deep 15s-50s read-ahead while starting playback & seek almost immediately

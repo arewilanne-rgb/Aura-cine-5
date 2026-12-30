@@ -1,5 +1,6 @@
 package com.example.player.dsp
 
+import com.example.data.AuraSurfaceMode
 import com.example.player.AcousticRoomCalibrator
 import kotlin.math.PI
 import kotlin.math.abs
@@ -8,6 +9,7 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.round
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
@@ -54,6 +56,14 @@ class Limiter : DspStage {
     private var roomEqDirty = true
     var hasNonZeroRoomEq: Boolean = false
         private set
+
+    // Physical surface boundary EQ (Next/Custom built-in speakers only; exact 0.00e+0 bypass on NEUTRAL/headphones/V66/CURRENT)
+    private val surfaceEq0 = StereoBiquad()
+    private val surfaceEq1 = StereoBiquad()
+    private val surfaceEq2 = StereoBiquad()
+    private var configuredSurfaceMode: AuraSurfaceMode = AuraSurfaceMode.NEUTRAL
+    private var surfaceBandCount = 0
+    private var surfaceEqWasActive = false
 
     // Headphone 7.6 kHz pinna elevation notch
     private val hrtfPinnaNotch = StereoBiquad()
@@ -125,6 +135,10 @@ class Limiter : DspStage {
     val lastShareHigh: Double get() = shareHighSm
     private var lowTrimSm = 1.0
     private var crestGuardSm = 1.0
+    private var shareAmbSm = 1.0
+    val lastShareAmb: Double get() = shareAmbSm
+    private var shareGeoSm = 1.0
+    val lastShareGeo: Double get() = shareGeoSm
     private var bbShareSm = 1.0
     private var climaxBonusSm = 0.0
     private var climaxAtkAlpha = 0.00026
@@ -317,6 +331,7 @@ class Limiter : DspStage {
         configureDeviceProfile(DeviceProfileSpec.TAB_S8_ULTRA)
         roomEqDirty = true
         applyRoomEqCoefficients()
+        applySurfaceModeCoefficients()
         reset()
     }
 
@@ -329,6 +344,8 @@ class Limiter : DspStage {
             roomEqRight[i].resetState()
         }
         roomEqWasActive = false
+        surfaceEq0.resetState(); surfaceEq1.resetState(); surfaceEq2.resetState()
+        surfaceEqWasActive = false
         s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
         roomDelayBufL.fill(0.0); roomDelayBufR.fill(0.0); roomDelayW = 0
         hrtfPinnaNotch.resetState()
@@ -351,7 +368,7 @@ class Limiter : DspStage {
         deboxEnv = 0.0; deboxBodyEnv = 0.0; deboxCutSm = 0.0
         kwShelfRef.resetState(); kwHpfRef.resetState()
         kwShelfProc.resetState(); kwHpfProc.resetState()
-        shareLowSm = 1.0; shareMidSm = 1.0; shareHighSm = 1.0; lowTrimSm = 1.0; crestGuardSm = 1.0; bbShareSm = 1.0
+        shareLowSm = 1.0; shareMidSm = 1.0; shareHighSm = 1.0; lowTrimSm = 1.0; crestGuardSm = 1.0; shareAmbSm = 1.0; shareGeoSm = 1.0; bbShareSm = 1.0
         climaxBonusSm = 0.0
         dcPrevInL = 0.0; dcPrevOutL = 0.0; dcPrevInR = 0.0; dcPrevOutR = 0.0
         finLimGain = 1.0; finLimHoldGain = 1.0; limGrHoldSamples = 0.0
@@ -446,7 +463,7 @@ class Limiter : DspStage {
         roomGainTrimR = if (trimDb > 0.0) 10.0.pow(-trimDb / 20.0) else 1.0
 
         val delayUs = lrDelayMicros.toDouble().takeIf { it.isFinite() }?.coerceIn(-1500.0, 1500.0) ?: 0.0
-        val delaySamples = ((abs(delayUs) * 1e-6) * sampleRateHz).toInt().coerceIn(0, 180)
+        val delaySamples = round((abs(delayUs) * 1e-6) * sampleRateHz).toInt().coerceIn(0, 180)
         if (delaySamples > 0) anyActive = true
         roomDelaySamplesL = if (delayUs > 0.0) delaySamples else 0
         roomDelaySamplesR = if (delayUs < 0.0) delaySamples else 0
@@ -454,6 +471,42 @@ class Limiter : DspStage {
         hasNonZeroRoomEq = anyActive
         if (changed) {
             applyRoomEqCoefficients()
+        }
+    }
+
+    /** Configures physical placement boundary EQ (NEUTRAL = exact 0.00e+0 bypass). */
+    fun configureSurfaceMode(mode: AuraSurfaceMode) {
+        if (mode == configuredSurfaceMode) return
+        configuredSurfaceMode = mode
+        applySurfaceModeCoefficients()
+    }
+
+    private fun applySurfaceModeCoefficients() {
+        when (configuredSurfaceMode) {
+            AuraSurfaceMode.NEUTRAL -> {
+                surfaceBandCount = 0
+                surfaceEq0.resetState()
+                surfaceEq1.resetState()
+                surfaceEq2.resetState()
+            }
+            AuraSurfaceMode.TABLE -> {
+                surfaceEq0.setPeakingAnalogMatched(sampleRateHz, 240.0, 1.4, -1.8)
+                surfaceEq1.setPeakingAnalogMatched(sampleRateHz, 1450.0, 1.3, -0.6)
+                surfaceEq2.resetState()
+                surfaceBandCount = 2
+            }
+            AuraSurfaceMode.BED_SOFA -> {
+                surfaceEq0.setPeakingAnalogMatched(sampleRateHz, 220.0, 1.2, -0.8)
+                surfaceEq1.setPeakingAnalogMatched(sampleRateHz, 4200.0, 1.0, +0.6)
+                surfaceEq2.setPeakingAnalogMatched(sampleRateHz, 8500.0, 0.9, +0.8)
+                surfaceBandCount = 3
+            }
+            AuraSurfaceMode.HANDHELD -> {
+                surfaceEq0.setPeakingAnalogMatched(sampleRateHz, 180.0, 1.2, -1.2)
+                surfaceEq1.setPeakingAnalogMatched(sampleRateHz, 5200.0, 1.0, +0.4)
+                surfaceEq2.resetState()
+                surfaceBandCount = 2
+            }
         }
     }
 
@@ -495,8 +548,12 @@ class Limiter : DspStage {
         val addLowR = frame.subTotalR * headroom
         val xtcL = if (frame.xtcAddL != 0.0 || frame.xtcAddR != 0.0) frame.xtcAddL else frame.xtcAdd
         val xtcR = if (frame.xtcAddL != 0.0 || frame.xtcAddR != 0.0) frame.xtcAddR else -frame.xtcAdd
-        val addMidL = (frame.extraSide + xtcL + frame.rL + frame.rearSigL + frame.hrtfAddL) * headroom
-        val addMidR = (-frame.extraSide + xtcR + frame.rR + frame.rearSigR + frame.hrtfAddR) * headroom
+        val geoL = (frame.extraSide + xtcL + frame.rL + frame.rearSigL + frame.hrtfAddL) * headroom
+        val geoR = (-frame.extraSide + xtcR + frame.rR + frame.rearSigR + frame.hrtfAddR) * headroom
+        val fdnL = frame.fdnSigL * headroom
+        val fdnR = frame.fdnSigR * headroom
+        val addMidL = geoL + fdnL
+        val addMidR = geoR + fdnR
         val addHighL = frame.domeSigL * headroom
         val addHighR = frame.domeSigR * headroom
         val addL = addLowL + addMidL + addHighL
@@ -555,15 +612,29 @@ class Limiter : DspStage {
 
             // During extreme cinema climaxes (>16.8 dB crest), ease sustained added sub-bass tail gently while keeping visceral punch
             val lowCrestReserve = 1.0 - 0.64 * climaxMargin
-            val candAddL = (shareLowSm * lowTrimSm * lowCrestReserve) * addLowL + crestGuardSm * ambCandL
-            val candAddR = (shareLowSm * lowTrimSm * lowCrestReserve) * addLowR + crestGuardSm * ambCandR
+            val lowCandL = (shareLowSm * lowTrimSm * lowCrestReserve) * addLowL
+            val lowCandR = (shareLowSm * lowTrimSm * lowCrestReserve) * addLowR
+            val geoCandL = crestGuardSm * shareMidSm * geoL
+            val geoCandR = crestGuardSm * shareMidSm * geoR
+            val ambCandBaseL = crestGuardSm * (shareMidSm * fdnL + shareHighSm * addHighL)
+            val ambCandBaseR = crestGuardSm * (shareMidSm * fdnR + shareHighSm * addHighR)
+            // 2-stage hierarchical Gain-Sharing on non-low headroom: duck diffuse background (FDN + Dome, floor 0.08) FIRST
+            // so geometry (XTC + ER + Rear, floor 0.24) stays locked and <105 Hz sub overloads never pump >4 kHz air
+            val dirNonLowL = dirLr4.midL + dirLr4.highL
+            val dirNonLowR = dirLr4.midR + dirLr4.highR
+            val ambTgt = computeGainShare(dirNonLowL + geoCandL, dirNonLowR + geoCandR, ambCandBaseL, ambCandBaseR, bbCeil * 0.96).coerceIn(0.08, 1.0)
+            shareAmbSm += (if (ambTgt < shareAmbSm) shareAtk else shareRel) * (ambTgt - shareAmbSm)
+            val geoTgt = computeGainShare(dirNonLowL + shareAmbSm * ambCandBaseL, dirNonLowR + shareAmbSm * ambCandBaseR, geoCandL, geoCandR, bbCeil).coerceIn(0.24, 1.0)
+            shareGeoSm += (if (geoTgt < shareGeoSm) shareAtk else shareRel) * (geoTgt - shareGeoSm)
+            val candAddL = lowCandL + shareGeoSm * geoCandL + shareAmbSm * ambCandBaseL
+            val candAddR = lowCandR + shareGeoSm * geoCandR + shareAmbSm * ambCandBaseR
             val bbShare = computeGainShare(dirL, dirR, candAddL, candAddR, bbCeil)
             bbShareSm += (if (bbShare < bbShareSm) shareAtk else shareRel) * (bbShare - bbShareSm)
 
             outL = (dirL + bbShareSm * candAddL) * frame.lookOutGainLinSm
             outR = (dirR + bbShareSm * candAddR) * frame.lookOutGainLinSm
         } else {
-            shareLowSm = 1.0; shareMidSm = 1.0; shareHighSm = 1.0; lowTrimSm = 1.0; crestGuardSm = 1.0; bbShareSm = 1.0; climaxBonusSm = 0.0
+            shareLowSm = 1.0; shareMidSm = 1.0; shareHighSm = 1.0; lowTrimSm = 1.0; crestGuardSm = 1.0; shareAmbSm = 1.0; shareGeoSm = 1.0; bbShareSm = 1.0; climaxBonusSm = 0.0
             outL = (dirL + addL) * frame.lookOutGainLinSm
             outR = (dirR + addR) * frame.lookOutGainLinSm
         }
@@ -639,6 +710,26 @@ class Limiter : DspStage {
             roomDelayBufR.fill(0.0)
             roomDelayW = 0
             roomEqWasActive = false
+        }
+
+        // Physical surface boundary EQ (Next/Custom built-in speakers only; exact 0.00e+0 bypass on NEUTRAL/headphones/V66/CURRENT)
+        if (frame.isNextOrCustom && !frame.isExternalEffective && surfaceBandCount > 0) {
+            surfaceEqWasActive = true
+            outL = surfaceEq0.processL(outL)
+            outR = surfaceEq0.processR(outR)
+            if (surfaceBandCount >= 2) {
+                outL = surfaceEq1.processL(outL)
+                outR = surfaceEq1.processR(outR)
+            }
+            if (surfaceBandCount >= 3) {
+                outL = surfaceEq2.processL(outL)
+                outR = surfaceEq2.processR(outR)
+            }
+        } else if (surfaceEqWasActive) {
+            surfaceEq0.resetState()
+            surfaceEq1.resetState()
+            surfaceEq2.resetState()
+            surfaceEqWasActive = false
         }
 
         // [LOOP 7] Long-Duration Ear-Fatigue Shield Suite (Next/Custom only; strictly 0.00 dB on V66/CURRENT)
