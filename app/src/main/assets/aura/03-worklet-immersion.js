@@ -1970,7 +1970,7 @@ const hSustCut=nextSpkP2?pcP2.hSlowEnv:this.cHarshCut;
 const sSustCut=nextSpkP2?pcP2.sSlowEnv:this.cSibCut;
 const nonVocInst=nextSpkP2?(1-this.ss(.14,.40,Math.max(dlgAny,this.dlgConf||0,this.stemVoice||0))):0;
 const gInstPres=nextSpkP2?(actD*sigFloorGate*nonVocInst*(.05+.14*fmB)*(1-.55*hSustCut)):0;
-const gVolPres=nextSpkP2?(actD*sigFloorGate*.09*fmB*(1-.55*hSustCut)):0;
+const gVolPres=nextSpkP2?(actD*sigFloorGate*(.09*fmB+.06*this._fmContour)*(1-.55*hSustCut)):0;
 const wSideAsw=this._s8u.wSideAsw;
 const aswNonVoc=nextSpkP2?(1-Math.min(1,1.45*Math.max(dlgAny,this.stemVoice*(1-this.singScore))))*(1-.40*calmBed):0;
 const vocPanP2=nextSpkP2?(this.panAbs*this.ss(.10,.42,Math.max(dlgAny,this.stemVoice*(1-this.singScore)))):this.panAbs;
@@ -2107,7 +2107,7 @@ const keep=1-(1-1/gRemSide)*tailLateCut*this.tailDamping*af*(1-spK);
 gRemSide*=keep;
 }
 if(isNext&&!this.heritage&&spk>.5){const gSideCap=1.75+.85*musOpenDlgW+1.45*sfWidthBoost;if(gRemSide>gSideCap){gRemSide=gSideCap+.35*this.fastTanh((gRemSide-gSideCap)/.35);}}
-const side3dEq=(isNext&&!this.heritage&&spk>.5)?(1+.28*sideHeadroom*actD*immC*loudTailG*(1-.60*this.tailDampingSmooth)*(wPres[k]+.20*wAir[k])*(1+.35*fmB+.18*h[44])*(1-.38*hSustCut)*(1-.38*sSustCut)*(1-.40*calmBed)*(1-.45*vocPanP2-.12*(this.panAbs-vocPanP2))-.11*sideHeadroom*actD*(wLowMid[k]+.45*wChest[k])):1;
+const side3dEq=(isNext&&!this.heritage&&spk>.5)?(1+.28*sideHeadroom*actD*immC*loudTailG*(1-.60*this.tailDampingSmooth)*(wPres[k]+.20*wAir[k])*(1+.35*fmB+.18*h[44]+.48*this._fmContour)*(1-.38*hSustCut)*(1-.38*sSustCut)*(1-.40*calmBed)*(1-.45*vocPanP2-.12*(this.panAbs-vocPanP2))-.11*sideHeadroom*actD*(wLowMid[k]+.45*wChest[k])):1;
 gRemSide*=amSideKeep*side3dEq*(isNext&&!this.heritage&&spk>.5?(1-.14*dlgAny*(1-loudTailG)):1);
 const mRemR=.5*(rlr+rrr)*gRemMid,mRemI=.5*(rli+rri)*gRemMid,sRemR=.5*(rlr-rrr)*gRemSide,sRemI=.5*(rli-rri)*gRemSide;
 const cD20Trim=(1-(isNext&&!this.heritage?(.03+.11*sfWidthBoost):.14)*d20Free*(1-Math.min(1,(isNext?1.5:1)*spK*dlgAny))*(1-.06*irmA))*(1+.34*musBedLift*(1-.72*dlgAny));
