@@ -354,6 +354,11 @@ class AuraNativeDspProcessor(
             lrGainTrimDb = cfg.roomLrGainTrimDb,
             lrDelayMicros = cfg.roomLrDelayMicros,
         )
+        chain.spatial.configureRoomXtcRegularization(
+            roomEqEnabled = isNextOrCustom && cfg.roomEqEnabled && !cfg.isExternalOutput,
+            leftBandsDb = cfg.roomEqBandsLeftDb ?: cfg.roomEqBandsDb,
+            rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
+        )
         chain.limiter.configureRoomPhaseFir(cfg.roomPhaseFirLeft, cfg.roomPhaseFirRight)
         chain.limiter.configureSurfaceMode(cfg.surfaceMode)
         val outCh = if (channelCount >= 2) 2 else 1
@@ -421,6 +426,11 @@ class AuraNativeDspProcessor(
             rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
             lrGainTrimDb = cfg.roomLrGainTrimDb,
             lrDelayMicros = cfg.roomLrDelayMicros,
+        )
+        chain.spatial.configureRoomXtcRegularization(
+            roomEqEnabled = isNextOrCustom && cfg.roomEqEnabled && !cfg.isExternalOutput,
+            leftBandsDb = cfg.roomEqBandsLeftDb ?: cfg.roomEqBandsDb,
+            rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
         )
         chain.limiter.configureRoomPhaseFir(cfg.roomPhaseFirLeft, cfg.roomPhaseFirRight)
         chain.limiter.configureSurfaceMode(cfg.surfaceMode)

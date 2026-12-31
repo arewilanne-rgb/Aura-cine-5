@@ -125,7 +125,7 @@ this.shareLo=1;this.shareHi=1;this.shareMinHi=1;this.aShareAtk=pS(.0004);this.aS
 this.sfConf=0;this.sfActiveSec=0;this.sfLufsSlow=-18;this.sfLufsMin=-18;this.sfLufsMax=-18;this.sfCrestSlow=11;this.sfPeakSlow=0;this.sfWidthSlow=.28;this.sfWidthObs=0;this.sfVocBrightSlow=.32;this.sfVocMaskSlow=.5;this.sfVocObs=0;this.sfNsVocSlow=0;this.sfHarshSlow=.08;
 this.sfMacroGainDb=0;this.sfVoiceLift=0;this.sfVoiceDark=0;this.sfHarshAssist=0;this.sfWidthBoost=0;this.sfDynLift=0;this.sfResetRem=0;this.sfTrimLin=1;
 this.neuralBassDepth=1.0;this.neuralVoiceRemix=1.0;this.neuralBypass=false;
-if(this.port){this.port.onmessage=e=>{const d=e.data;if(!d)return;if(d.dispose)this.disposed=true;if(d.neuralBypass!==undefined){this.neuralBypass=!!d.neuralBypass;if(this.neuralBypass)this._resetNeuralStem4();}if(isFinite(+d.neuralBassDepth))this.neuralBassDepth=Math.max(0,Math.min(1.5,+d.neuralBassDepth));if(isFinite(+d.neuralVoiceRemix))this.neuralVoiceRemix=Math.max(0,Math.min(1.5,+d.neuralVoiceRemix));if(d.streamAdapt!==undefined){const prevSa=this.useStreamAdapt;this.useStreamAdapt=!!d.streamAdapt;if(!this.useStreamAdapt&&prevSa&&!this.heritage)this._resetStreamProfiler(true);}if(d.streamReset)this._resetStreamProfiler(false);if(d.refBypass!==undefined)this.refBypass=!!d.refBypass;if(d.strictRef!==undefined)this.strictRef=!!d.strictRef;if(isFinite(+d.dist))this.tDist=Math.max(.30,Math.min(1.10,+d.dist));if(isFinite(+d.spkHalf))this.tSpkHalf=+d.spkHalf>.05?Math.max(.065,Math.min(.22,+d.spkHalf)):0;if(isFinite(+d.impactAttackMs)){this.userCustomImpactAtk=true;this.impactAttackMs=Math.max(3,Math.min(10,+d.impactAttackMs));this.effImpactAtkMs=this.impactAttackMs;this.tdDecA=Math.exp(-1/((.0055*this.impactAttackMs)*this.fs));}if(isFinite(+d.impactBodyMs)){this.userCustomImpactBody=true;this.impactBodyMs=Math.max(40,Math.min(120,+d.impactBodyMs));this.effImpactBodyMs=this.impactBodyMs;this.bDec=Math.exp(-1/((this.impactBodyMs*.00072)*this.fs));}if(isFinite(+d.poseX))this.tPoseX=Math.max(-.28,Math.min(.28,+d.poseX));if(d.liveHead!==undefined&&this._xtcSd)this._xtcSd.liveReq=!!d.liveHead;if(d.pose&&typeof d.pose==="object"){if(isFinite(+d.pose.d))this.tDist=Math.max(.30,Math.min(1.10,+d.pose.d));if(isFinite(+d.pose.x))this.tPoseX=Math.max(-.28,Math.min(.28,+d.pose.x));if(d.pose.live!==undefined&&this._xtcSd)this._xtcSd.liveReq=!!d.pose.live;}if(isFinite(+d.xtcCalUs))this.xtcCalOffsetUs=Math.max(-60,Math.min(60,+d.xtcCalUs));if(d.dialoguePriority!==undefined)this.dialoguePriority=!!d.dialoguePriority;if(isFinite(+d.hrtfProfile))this.hrtfProfile=Math.max(0,Math.min(2,Math.round(+d.hrtfProfile)));if(isFinite(+d.cpuQualityTier))this.cpuQualityTier=Math.max(0,Math.min(2,Math.round(+d.cpuQualityTier)));if(d.dolbyAssist!==undefined)this.dolbyAssist=d.dolbyAssist?1:0;if(d.hudOpen!==undefined)this.hudOpen=!!d.hudOpen;if(d.s8uCal!==undefined)this.s8uCalEnabled=!!d.s8uCal;if(d.voiceNaturalSpk!==undefined)this.voiceNaturalSpk=!!d.voiceNaturalSpk;if(d.roomEqOn!==undefined)this.roomEqEnabled=!!d.roomEqOn;if(d.roomEq!==undefined||d.roomEqL!==undefined||d.roomEqR!==undefined||d.roomLrGainDb!==undefined||d.roomLrDelayUs!==undefined){const bL=(Array.isArray(d.roomEqL)&&(d.roomEqL.length===5||d.roomEqL.length===9))?d.roomEqL:((Array.isArray(d.roomEq)&&(d.roomEq.length===5||d.roomEq.length===9))?d.roomEq:null);const bR=(Array.isArray(d.roomEqR)&&(d.roomEqR.length===5||d.roomEqR.length===9))?d.roomEqR:bL;this.setRoomEq(bL,bR,d.roomLrGainDb,d.roomLrDelayUs);}if(d.roomPhaseFirL!==undefined||d.roomPhaseFirR!==undefined){this.setRoomPhaseFir(d.roomPhaseFirL,d.roomPhaseFirR);}if(typeof d.surfaceMode==="string")this._setSurfaceMode(d.surfaceMode);if(d.sysDspCompat!==undefined)this.sysDspCompat=!!d.sysDspCompat;if(isFinite(+d.respiration))this.respirationMode=Math.max(0,Math.min(2,Math.round(+d.respiration)));if(d.nightMode!==undefined)this.nightMode=!!d.nightMode;if(d.landscape!==undefined)this.isLandscape=!!d.landscape;if(d.abMatch!==undefined)this.abMatch=d.abMatch?1:0;if(d.abLock!==undefined){const wantLk=!!d.abLock;if(wantLk&&!this.abLock)this.abLockedDb=this.abGainDb;this.abLock=wantLk;}if(isFinite(+d.abExtDb))this.abExtDb=Math.max(-4,Math.min(6,+d.abExtDb));if(d.cal){const c=d.cal,prevM=this.calMode;if(c.mode==="ref"){this.refBypass=true;}else{if(d.refBypass===undefined)this.refBypass=false;if(c.mode==="v66"||c.mode===0)this.calMode=0;else if(c.mode==="current"||c.mode===1)this.calMode=1;else if(c.mode==="custom"||c.mode===2)this.calMode=2;else this.calMode=3;}this.prof=TraverseeImmersionWorklet.PROFILES[this.calMode&3];if(this.calMode!==prevM){this.abSettleBlk=Math.max(4,Math.round(.14*this.fs/128));if(this.calMode<2){this._resetStreamProfiler(true);if(this.accAmb){this.accAmb.fill(0);this.accBass.fill(0);}}}if(isFinite(+c.voiceBody))this.tCalVoice=Math.max(.5,Math.min(1.8,+c.voiceBody));if(isFinite(+c.sighDetail))this.tCalSigh=Math.max(.4,Math.min(1.8,+c.sighDetail));if(isFinite(+c.planeSep))this.tCalPlane=Math.max(.5,Math.min(1.8,+c.planeSep));if(isFinite(+c.ambClarity))this.tCalAmb=Math.max(.5,Math.min(1.8,+c.ambClarity));if(isFinite(+c.subImpact))this.tCalSub=Math.max(.5,Math.min(1.8,+c.subImpact));if(isFinite(+c.impactAttack))this.tCalImpAtk=Math.max(.5,Math.min(1.8,+c.impactAttack));if(isFinite(+c.impactBody))this.tCalImpBody=Math.max(.5,Math.min(1.8,+c.impactBody));if(c.dialoguePriority!==undefined)this.dialoguePriority=!!c.dialoguePriority;if(isFinite(+c.hrtfProfile))this.hrtfProfile=Math.max(0,Math.min(2,Math.round(+c.hrtfProfile)));if(isFinite(+c.neuralBassDepth))this.neuralBassDepth=Math.max(0,Math.min(1.5,+c.neuralBassDepth));if(isFinite(+c.neuralVoiceRemix))this.neuralVoiceRemix=Math.max(0,Math.min(1.5,+c.neuralVoiceRemix));}};}
+if(this.port){this.port.onmessage=e=>{const d=e.data;if(!d)return;if(d.dispose)this.disposed=true;if(d.neuralBypass!==undefined){this.neuralBypass=!!d.neuralBypass;if(this.neuralBypass)this._resetNeuralStem4();}if(isFinite(+d.neuralBassDepth))this.neuralBassDepth=Math.max(0,Math.min(1.5,+d.neuralBassDepth));if(isFinite(+d.neuralVoiceRemix))this.neuralVoiceRemix=Math.max(0,Math.min(1.5,+d.neuralVoiceRemix));if(d.streamAdapt!==undefined){const prevSa=this.useStreamAdapt;this.useStreamAdapt=!!d.streamAdapt;if(!this.useStreamAdapt&&prevSa&&!this.heritage)this._resetStreamProfiler(true);}if(d.streamReset)this._resetStreamProfiler(false);if(d.refBypass!==undefined)this.refBypass=!!d.refBypass;if(d.strictRef!==undefined)this.strictRef=!!d.strictRef;if(isFinite(+d.dist))this.tDist=Math.max(.30,Math.min(1.10,+d.dist));if(isFinite(+d.spkHalf))this.tSpkHalf=+d.spkHalf>.05?Math.max(.065,Math.min(.22,+d.spkHalf)):0;if(isFinite(+d.impactAttackMs)){this.userCustomImpactAtk=true;this.impactAttackMs=Math.max(3,Math.min(10,+d.impactAttackMs));this.effImpactAtkMs=this.impactAttackMs;this.tdDecA=Math.exp(-1/((.0055*this.impactAttackMs)*this.fs));}if(isFinite(+d.impactBodyMs)){this.userCustomImpactBody=true;this.impactBodyMs=Math.max(40,Math.min(120,+d.impactBodyMs));this.effImpactBodyMs=this.impactBodyMs;this.bDec=Math.exp(-1/((this.impactBodyMs*.00072)*this.fs));}if(isFinite(+d.poseX))this.tPoseX=Math.max(-.28,Math.min(.28,+d.poseX));if(d.liveHead!==undefined&&this._xtcSd)this._xtcSd.liveReq=!!d.liveHead;if(d.pose&&typeof d.pose==="object"){if(isFinite(+d.pose.d))this.tDist=Math.max(.30,Math.min(1.10,+d.pose.d));if(isFinite(+d.pose.x))this.tPoseX=Math.max(-.28,Math.min(.28,+d.pose.x));if(d.pose.live!==undefined&&this._xtcSd)this._xtcSd.liveReq=!!d.pose.live;}if(isFinite(+d.xtcCalUs))this.xtcCalOffsetUs=Math.max(-60,Math.min(60,+d.xtcCalUs));if(d.dialoguePriority!==undefined)this.dialoguePriority=!!d.dialoguePriority;if(isFinite(+d.hrtfProfile))this.hrtfProfile=Math.max(0,Math.min(2,Math.round(+d.hrtfProfile)));if(isFinite(+d.cpuQualityTier))this.cpuQualityTier=Math.max(0,Math.min(2,Math.round(+d.cpuQualityTier)));if(d.dolbyAssist!==undefined)this.dolbyAssist=d.dolbyAssist?1:0;if(d.hudOpen!==undefined)this.hudOpen=!!d.hudOpen;if(d.s8uCal!==undefined)this.s8uCalEnabled=!!d.s8uCal;if(d.voiceNaturalSpk!==undefined)this.voiceNaturalSpk=!!d.voiceNaturalSpk;if(d.roomEqOn!==undefined){const nextREq=!!d.roomEqOn;if(nextREq!==this.roomEqEnabled){this.roomEqEnabled=nextREq;if(this._xtcSd)this._xtcSd.rmVer++;}}if(d.roomEq!==undefined||d.roomEqL!==undefined||d.roomEqR!==undefined||d.roomLrGainDb!==undefined||d.roomLrDelayUs!==undefined){const bL=(Array.isArray(d.roomEqL)&&(d.roomEqL.length===5||d.roomEqL.length===9))?d.roomEqL:((Array.isArray(d.roomEq)&&(d.roomEq.length===5||d.roomEq.length===9))?d.roomEq:null);const bR=(Array.isArray(d.roomEqR)&&(d.roomEqR.length===5||d.roomEqR.length===9))?d.roomEqR:bL;this.setRoomEq(bL,bR,d.roomLrGainDb,d.roomLrDelayUs);}if(d.roomPhaseFirL!==undefined||d.roomPhaseFirR!==undefined){this.setRoomPhaseFir(d.roomPhaseFirL,d.roomPhaseFirR);}if(typeof d.surfaceMode==="string")this._setSurfaceMode(d.surfaceMode);if(d.sysDspCompat!==undefined)this.sysDspCompat=!!d.sysDspCompat;if(isFinite(+d.respiration))this.respirationMode=Math.max(0,Math.min(2,Math.round(+d.respiration)));if(d.nightMode!==undefined)this.nightMode=!!d.nightMode;if(d.landscape!==undefined)this.isLandscape=!!d.landscape;if(d.abMatch!==undefined)this.abMatch=d.abMatch?1:0;if(d.abLock!==undefined){const wantLk=!!d.abLock;if(wantLk&&!this.abLock)this.abLockedDb=this.abGainDb;this.abLock=wantLk;}if(isFinite(+d.abExtDb))this.abExtDb=Math.max(-4,Math.min(6,+d.abExtDb));if(d.cal){const c=d.cal,prevM=this.calMode;if(c.mode==="ref"){this.refBypass=true;}else{if(d.refBypass===undefined)this.refBypass=false;if(c.mode==="v66"||c.mode===0)this.calMode=0;else if(c.mode==="current"||c.mode===1)this.calMode=1;else if(c.mode==="custom"||c.mode===2)this.calMode=2;else this.calMode=3;}this.prof=TraverseeImmersionWorklet.PROFILES[this.calMode&3];if(this.calMode!==prevM){this.abSettleBlk=Math.max(4,Math.round(.14*this.fs/128));if(this.calMode<2){this._resetStreamProfiler(true);if(this.accAmb){this.accAmb.fill(0);this.accBass.fill(0);}}}if(isFinite(+c.voiceBody))this.tCalVoice=Math.max(.5,Math.min(1.8,+c.voiceBody));if(isFinite(+c.sighDetail))this.tCalSigh=Math.max(.4,Math.min(1.8,+c.sighDetail));if(isFinite(+c.planeSep))this.tCalPlane=Math.max(.5,Math.min(1.8,+c.planeSep));if(isFinite(+c.ambClarity))this.tCalAmb=Math.max(.5,Math.min(1.8,+c.ambClarity));if(isFinite(+c.subImpact))this.tCalSub=Math.max(.5,Math.min(1.8,+c.subImpact));if(isFinite(+c.impactAttack))this.tCalImpAtk=Math.max(.5,Math.min(1.8,+c.impactAttack));if(isFinite(+c.impactBody))this.tCalImpBody=Math.max(.5,Math.min(1.8,+c.impactBody));if(c.dialoguePriority!==undefined)this.dialoguePriority=!!c.dialoguePriority;if(isFinite(+c.hrtfProfile))this.hrtfProfile=Math.max(0,Math.min(2,Math.round(+c.hrtfProfile)));if(isFinite(+c.neuralBassDepth))this.neuralBassDepth=Math.max(0,Math.min(1.5,+c.neuralBassDepth));if(isFinite(+c.neuralVoiceRemix))this.neuralVoiceRemix=Math.max(0,Math.min(1.5,+c.neuralVoiceRemix));}};}
 this.finalLimitSamples=0;
 // Coefficients K-weighting ITU-R BS.1770-4 (pré-filtre +4 dB @ 1,68 kHz + passe-haut RLB @ 38 Hz, exact @ fs)
 {const K1=Math.tan(Math.PI*1681.974450955533/fs),Vh=1.584864701130855,Vb=Math.pow(Vh,0.4996667741545416),Q1=0.7071752369554196,d1=1+K1/Q1+K1*K1;
@@ -431,7 +431,7 @@ this.xtcFirReR=new Float64Array(65);this.xtcFirImR=new Float64Array(65);
 this.xtcFirTauL=-1;this.xtcFirTauR=-1;this.xtcFirGL=-1;this.xtcFirGR=-1;this.xtcFirFc=-1;
 this._buildXtcFir2x2(.000137,.000137,.82,.82,2850);
 const sdK=fs>50000?128:64;
-this._xtcSd={K:sdK,mask:sdK-1,w:0,buf:new Float32Array(sdK),hL:new Float32Array(sdK),hR:new Float32Array(sdK),reL:new Float64Array(129),imL:new Float64Array(129),reR:new Float64Array(129),imR:new Float64Array(129),sym:true,dirty:false,d:-1,hx:99,spk:-1,cal:999,land:-1,s8uCal:-1,liveReq:false,live:0,hfHp1:0,hfHp2:0,hfAir:0,hfHpA:pHz(2450),hfAirA:pHz(7600)};
+this._xtcSd={K:sdK,mask:sdK-1,w:0,buf:new Float32Array(sdK),hL:new Float32Array(sdK),hR:new Float32Array(sdK),reL:new Float64Array(129),imL:new Float64Array(129),reR:new Float64Array(129),imR:new Float64Array(129),sym:true,dirty:false,d:-1,hx:99,spk:-1,cal:999,land:-1,s8uCal:-1,liveReq:false,live:0,rmReg:new Float64Array(9),rmCnt:9,rmOn:false,rmVer:0,rmVerBuilt:-1,hfHp1:0,hfHp2:0,hfAir:0,hfHpA:pHz(2450),hfAirA:pHz(7600)};
 this._buildXtcStereoDipole(.55,0,.163,0,true);
 // Crossfeed Casque / Bluetooth & 3 profils HRTF (0: Studio Neutre 240 µs, 1: Cinéma Large 310 µs, 2: Binaural Proche 205 µs)
 const xfLen=fs>96000?128:64;this.xfMask=xfLen-1;this.xfBufL=new Float32Array(xfLen);this.xfBufR=new Float32Array(xfLen);this.xfW=0;
@@ -512,7 +512,9 @@ const freqs=is9?[125,220,400,720,1300,2300,4000,6800,10500]:[140,320,750,1800,42
 const qVal=is9?1.45:1.15;
 const useR=(Array.isArray(bandsR)&&bandsR.length===cnt)?bandsR:bandsL;
 if(cnt!==this.roomEqCount){this.roomEqSL.fill(0);this.roomEqSR.fill(0);s8.roomEqFlushed=true;this.roomEqCount=cnt;}
-let anyEq=false,asym=false;
+let anyEq=false,asym=false,rmAny=false,rmChg=false;
+const sd=this._xtcSd;
+if(sd&&cnt!==sd.rmCnt){sd.rmCnt=cnt;rmChg=true;}
 for(let i=0;i<cnt;i++){
 const fc=freqs[i],minB=is9?-4.0:-3.5;
 const maxB=is9?(fc>=10500?1.5:(fc>=4000?2.0:4.0)):(i===4?1.5:3.5);
@@ -521,11 +523,20 @@ const dbR=isFinite(+useR[i])?Math.max(minB,Math.min(maxB,+useR[i])):0;
 this.roomEqBands[i]=.5*(dbL+dbR);
 if(Math.abs(dbL)>=.05||Math.abs(dbR)>=.05)anyEq=true;
 if(Math.abs(dbL-dbR)>.01)asym=true;
+if(sd){
+const magDb=.5*(Math.abs(dbL)+Math.abs(dbR)),asymDb=Math.abs(dbL-dbR);
+const mN=Math.max(0,Math.min(1,(magDb-1)/3)),aN=Math.max(0,Math.min(1,(asymDb-.6)/2.4));
+const anom=.65*mN+.35*aN,reg=.085*anom*anom;
+if(reg>1e-5)rmAny=true;
+if(Math.abs(reg-sd.rmReg[i])>1e-4)rmChg=true;
+sd.rmReg[i]=reg;
+}
 const o=i*5;
 this._writePkAnalog(this.roomEqC,o,fc,qVal,dbL,fs);
 this._writePkAnalog(s8.rEqCR,o,fc,qVal,dbR,fs);
 }
-for(let i=cnt;i<9;i++){this.roomEqBands[i]=0;const o=i*5;this.roomEqC[o]=1;this.roomEqC[o+1]=this.roomEqC[o+2]=this.roomEqC[o+3]=this.roomEqC[o+4]=0;s8.rEqCR[o]=1;s8.rEqCR[o+1]=s8.rEqCR[o+2]=s8.rEqCR[o+3]=s8.rEqCR[o+4]=0;}
+for(let i=cnt;i<9;i++){this.roomEqBands[i]=0;if(sd){if(sd.rmReg[i]!==0)rmChg=true;sd.rmReg[i]=0;}const o=i*5;this.roomEqC[o]=1;this.roomEqC[o+1]=this.roomEqC[o+2]=this.roomEqC[o+3]=this.roomEqC[o+4]=0;s8.rEqCR[o]=1;s8.rEqCR[o+1]=s8.rEqCR[o+2]=s8.rEqCR[o+3]=s8.rEqCR[o+4]=0;}
+if(sd){if(rmAny!==sd.rmOn)rmChg=true;sd.rmOn=rmAny;if(rmChg)sd.rmVer++;}
 s8.rEqAnyEq=anyEq;s8.rEqAsym=asym;
 }
 if(lrGainDb!==undefined&&isFinite(+lrGainDb)){
@@ -724,6 +735,17 @@ let trig=TraverseeImmersionWorklet._sdTrig;
 if(!trig){const cT=new Float64Array(M),sT=new Float64Array(M);for(let i=0;i<M;i++){const ang=twoPi*i*invM;cT[i]=Math.cos(ang);sT[i]=Math.sin(ang);}trig={c:cT,s:sT};TraverseeImmersionWorklet._sdTrig=trig;}
 const cosT=trig.c,sinT=trig.s;
 const rAuto=sd.reL,pCross=sd.imL,aVec=sd.reR,aNew=sd.imR,hL=sd.hL,hR=sd.hR;
+const useRoomReg=!!(this.roomEqEnabled&&sd.rmOn);
+const rmFreqs=sd.rmCnt===9?[125,220,400,720,1300,2300,4000,6800,10500]:[140,320,750,1800,4200];
+const evalRoomReg=f=>{
+if(!useRoomReg||f<120||f>4200)return 0;
+const last=sd.rmCnt-1;
+if(f<=rmFreqs[0])return sd.rmReg[0];
+if(f>=rmFreqs[last])return sd.rmReg[last];
+let idx=0;while(idx<last-1&&f>rmFreqs[idx+1])idx++;
+const f0=rmFreqs[idx],f1=rmFreqs[idx+1],t=Math.max(0,Math.min(1,Math.log(f/f0)/Math.log(f1/f0)));
+return sd.rmReg[idx]*(1-t)+sd.rmReg[idx+1]*t;
+};
 const solveChan=(alD,gD,tD,alX,gX,tX,azX,calO,caus,outH)=>{
 rAuto.fill(0,0,K);pCross.fill(0,0,K);
 const sAz=Math.sin(azX),sinAzX2=sAz*sAz,useSideBaffle=!!(this.s8uCalEnabled&&trackTight);
@@ -739,7 +761,8 @@ const q=hDr*hDr+hDi*hDi+1e-18;
 const rRe=(hXr*hDr+hXi*hDi)/q,rIm=(hXi*hDr-hXr*hDi)/q;
 const aRe=.5*(1-rRe),aIm=-.5*rIm,a2=aRe*aRe+aIm*aIm;
 const wLoIn=this.ss(245,390,f),wHiOut=this.ss(fHiS,fHiE,f),wSep=caus*wLoIn*(1-wHiOut)*sepTrackBoost;
-const wReg=(.0020*wSep+regLo*(1-this.ss(230,660,f)))*regTrackScale+.24*(1-wLoIn)+.72*wHiOut;
+const roomReg=useRoomReg?evalRoomReg(f)*wLoIn*(1-wHiOut):0;
+const wReg=(.0020*wSep+regLo*(1-this.ss(230,660,f)))*regTrackScale+.24*(1-wLoIn)+.72*wHiOut+roomReg;
 const wCol=.009*wSep+.85*this.ss(1750,2220,f);
 const mAk=mult*((wSep+wCol)*a2+wReg);
 const mBr=mult*wSep*(aRe*rRe+aIm*rIm),mBi=mult*wSep*(aRe*rIm-aIm*rRe);
@@ -767,7 +790,7 @@ outH[m]=hm;
 sd.sym=isSym;
 solveChan(al00,g00,t00,al01,g01,t01,az1,calOffL,causalL,hL);
 if(isSym){hR.set(hL);}else{solveChan(al11,g11,t11,al10,g10,t10,az0,calOffR,causalR,hR);}
-sd.d=d;sd.hx=hx;sd.spk=spkHalf;sd.cal=calOffS;sd.land=isLand?1:0;sd.s8uCal=this.s8uCalEnabled?1:0;sd.live=liveTracked?1:0;
+sd.d=d;sd.hx=hx;sd.spk=spkHalf;sd.cal=calOffS;sd.land=isLand?1:0;sd.s8uCal=this.s8uCalEnabled?1:0;sd.live=liveTracked?1:0;sd.rmVerBuilt=sd.rmVer;
 }
 _initNeuralStem4(fs,N,H,hopS){
 const M=TraverseeImmersionWorklet.NEURAL4STEM_MODEL;
@@ -1605,7 +1628,7 @@ this._buildXtcFir2x2(xtcTauL,xtcTauR,gFirL,gFirR,xtcHiShadowFc);
 }
 if(isNext&&!this.heritage&&spk>.5){
 const sd=this._xtcSd,s8c=this.s8uCalEnabled?1:0,lvReq=sd.liveReq?1:0;
-if(Math.abs(dCl-sd.d)>.012||Math.abs(hx-sd.hx)>.005||Math.abs(spkHalf-sd.spk)>.002||Math.abs(calOffS-sd.cal)>2e-6||(this.isLandscape?1:0)!==sd.land||s8c!==sd.s8uCal||lvReq!==sd.live){
+if(Math.abs(dCl-sd.d)>.012||Math.abs(hx-sd.hx)>.005||Math.abs(spkHalf-sd.spk)>.002||Math.abs(calOffS-sd.cal)>2e-6||(this.isLandscape?1:0)!==sd.land||s8c!==sd.s8uCal||lvReq!==sd.live||sd.rmVer!==sd.rmVerBuilt){
 this._buildXtcStereoDipole(dCl,hx,spkHalf,calOffS,this.isLandscape,sd.liveReq);
 }
 }

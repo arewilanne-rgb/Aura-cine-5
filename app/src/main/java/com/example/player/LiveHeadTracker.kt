@@ -16,36 +16,53 @@ import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
 import android.media.FaceDetector
 import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.view.Display
+import android.view.Surface
 import androidx.core.content.ContextCompat
 import com.example.data.LiveHeadPose
+import kotlin.math.PI
 import kotlin.math.abs
 
 /**
- * Low-power (~6 Hz) live front-camera head tracker for dynamic XTC sweet-spot steering.
+ * Low-power (~15 Hz ISP + 50 Hz gyroscope feed-forward) predictive live head tracker for dynamic XTC sweet-spot steering.
  *
- * Strictly opt-in and lifecycle-bound: closes Camera2 immediately when stopped, paused,
+ * Strictly opt-in and lifecycle-bound: closes Camera2 and Gyroscope immediately when stopped, paused,
  * backgrounded, on headphones, or while one-shot calibration is running.
  * No frames are ever stored or transmitted.
  */
 class LiveHeadTracker {
 
     /**
-     * Pure testable EMA smoother + micro-jitter deadzone + 60 s dark-scene pose hold.
+     * Pure testable adaptive 1-Euro kinematic predictor + gyroscope yaw feed-forward
+     * + micro-jitter deadzone + 60 s dark-scene pose hold.
      */
     class HeadPoseSmoother(
         private var fallbackDistMeters: Float = 0.55f,
     ) {
         private var smoothedX: Float = 0f
         private var smoothedDist: Float = fallbackDistMeters
+        private var velX: Float = 0f
+        private var velDist: Float = 0f
+        private var gyroLeadX: Float = 0f
         private var publishedX: Float = 0f
         private var publishedDist: Float = fallbackDistMeters
         private var hasSeenFace: Boolean = false
         private var lastFaceSeenMs: Long = 0L
+
+        private fun oneEuroAlpha(dtSec: Float, cutoffHz: Float): Float {
+            val tau = 1f / (2f * PI.toFloat() * cutoffHz.coerceAtLeast(0.1f))
+            return (dtSec / (dtSec + tau)).coerceIn(0.08f, 0.92f)
+        }
 
         fun updateFallbackDist(distMeters: Float) {
             fallbackDistMeters = distMeters.coerceIn(0.30f, 1.10f)
@@ -62,21 +79,80 @@ class LiveHeadTracker {
             if (!hasSeenFace) {
                 smoothedX = clampedX
                 smoothedDist = clampedD
+                velX = 0f
+                velDist = 0f
+                gyroLeadX = 0f
                 publishedX = clampedX
                 publishedDist = clampedD
                 hasSeenFace = true
             } else {
-                smoothedX += 0.28f * (clampedX - smoothedX)
-                smoothedDist += 0.22f * (clampedD - smoothedDist)
-                // Micro-jitter deadzone: +/- 1.5 cm lateral, +/- 2.5 cm distance
-                if (abs(smoothedX - publishedX) >= 0.015f) {
-                    publishedX = smoothedX
+                val dtSec = ((nowMs - lastFaceSeenMs).coerceIn(16L, 500L)) / 1000f
+                // Camera frame supersedes transient gyro lead smoothly
+                gyroLeadX *= 0.30f
+                val prevX = smoothedX
+                val prevD = smoothedDist
+                val rawVx = ((clampedX - prevX) / dtSec).coerceIn(-1.2f, 1.2f)
+                val rawVd = ((clampedD - prevD) / dtSec).coerceIn(-1.2f, 1.2f)
+                val velAlpha = oneEuroAlpha(dtSec, 2.5f)
+                velX += velAlpha * (rawVx - velX)
+                velDist += velAlpha * (rawVd - velDist)
+
+                // Adaptive 1-Euro cutoff: ultra-quiet when still, fast lock when moving
+                val speedX = abs(velX)
+                val speedD = abs(velDist)
+                val fcX = 0.85f + 7.5f * speedX
+                val fcD = 0.70f + 5.0f * speedD
+                val alphaX = oneEuroAlpha(dtSec, fcX)
+                val alphaD = oneEuroAlpha(dtSec, fcD)
+                smoothedX += alphaX * (clampedX - smoothedX)
+                smoothedDist += alphaD * (clampedD - smoothedDist)
+
+                // Bounded 45 ms predictive lookahead strictly during real lateral motion (> 4 cm/s)
+                val predLeadX = if (speedX > 0.04f) {
+                    (velX * 0.045f).coerceIn(-0.025f, 0.025f)
+                } else {
+                    0f
                 }
-                if (abs(smoothedDist - publishedDist) >= 0.025f) {
-                    publishedDist = smoothedDist
+                val candidateX = (smoothedX + predLeadX).coerceIn(-0.20f, 0.20f)
+                val candidateD = smoothedDist.coerceIn(0.30f, 1.10f)
+
+                // Micro-jitter deadzone when resting: +/- 1.5 cm lateral, +/- 2.5 cm distance
+                val deadX = if (speedX > 0.08f) 0.004f else 0.015f
+                val deadD = if (speedD > 0.08f) 0.008f else 0.025f
+                if (abs(candidateX - publishedX) >= deadX) {
+                    publishedX = candidateX
+                }
+                if (abs(candidateD - publishedDist) >= deadD) {
+                    publishedDist = candidateD
                 }
             }
             lastFaceSeenMs = nowMs
+            return LiveHeadPose(
+                active = true,
+                faceDetected = true,
+                xMeters = publishedX,
+                distMeters = publishedDist,
+                updatedAtMs = nowMs,
+            )
+        }
+
+        /**
+         * Zero-latency gyroscope feed-forward when the handheld tablet rotates around the vertical axis.
+         * Positive yaw rate (tablet turned left) shifts the listener's relative position to the right, and vice versa.
+         * Returns an updated pose only if the shift exceeds 5 mm; null otherwise.
+         */
+        fun onGyroYawRate(yawRadPerSec: Float, dtSec: Float, nowMs: Long): LiveHeadPose? {
+            if (!hasSeenFace) return null
+            if (dtSec <= 0f || dtSec > 0.15f) return null
+            // Ignore stationary MEMS noise floor (< ~2.3 deg/s)
+            if (abs(yawRadPerSec) < 0.04f) return null
+            // Keep gyro feed-forward active only while camera face is fresh (< 2 s)
+            if ((nowMs - lastFaceSeenMs) > 2_000L) return null
+            val deltaX = (-yawRadPerSec * dtSec * smoothedDist).coerceIn(-0.025f, 0.025f)
+            gyroLeadX = (gyroLeadX + deltaX).coerceIn(-0.08f, 0.08f)
+            val candidateX = (smoothedX + gyroLeadX).coerceIn(-0.20f, 0.20f)
+            if (abs(candidateX - publishedX) < 0.005f) return null
+            publishedX = candidateX
             return LiveHeadPose(
                 active = true,
                 faceDetected = true,
@@ -100,6 +176,9 @@ class LiveHeadTracker {
                     updatedAtMs = nowMs,
                 )
             }
+            velX = 0f
+            velDist = 0f
+            gyroLeadX = 0f
             val elapsedMs = (nowMs - lastFaceSeenMs).coerceAtLeast(0L)
             return if (elapsedMs <= 60_000L) {
                 LiveHeadPose(
@@ -134,6 +213,9 @@ class LiveHeadTracker {
             hasSeenFace = false
             smoothedX = 0f
             smoothedDist = fallbackDistMeters
+            velX = 0f
+            velDist = 0f
+            gyroLeadX = 0f
             publishedX = 0f
             publishedDist = fallbackDistMeters
             lastFaceSeenMs = 0L
@@ -147,6 +229,8 @@ class LiveHeadTracker {
     private var imageReader: ImageReader? = null
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
+    private var sensorManager: SensorManager? = null
+    private var gyroListener: SensorEventListener? = null
     private val smoother = HeadPoseSmoother()
 
     @Volatile
@@ -228,6 +312,44 @@ class LiveHeadTracker {
             imageReader = reader
             running = true
 
+            // Zero-permission gyroscope yaw-rate feed-forward (keeps XTC locked during handheld tablet motion)
+            val appCtx = context.applicationContext
+            val sm = appCtx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val gyro = sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+            if (sm != null && gyro != null) {
+                val dm = appCtx.getSystemService(DisplayManager::class.java)
+                var lastGyroNs = 0L
+                val gListener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        if (!running) return
+                        val ts = event.timestamp
+                        if (lastGyroNs == 0L) {
+                            lastGyroNs = ts
+                            return
+                        }
+                        val dtSec = (ts - lastGyroNs) * 1e-9f
+                        lastGyroNs = ts
+                        val rot = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+                        // Map vertical (yaw) axis in screen coordinates across all 4 display rotations
+                        val yawRate = when (rot) {
+                            Surface.ROTATION_90 -> event.values[0]
+                            Surface.ROTATION_180 -> -event.values[1]
+                            Surface.ROTATION_270 -> -event.values[0]
+                            else -> event.values[1]
+                        }
+                        val updated = smoother.onGyroYawRate(yawRate, dtSec, System.currentTimeMillis())
+                        if (updated != null) {
+                            onPose(updated)
+                        }
+                    }
+
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                }
+                sensorManager = sm
+                gyroListener = gListener
+                runCatching { sm.registerListener(gListener, gyro, SensorManager.SENSOR_DELAY_GAME, handler) }
+            }
+
             var lastProcessMs = 0L
             var lastHwFaceMs = 0L
 
@@ -236,7 +358,7 @@ class LiveHeadTracker {
                 try {
                     val now = System.currentTimeMillis()
                     // Software fallback only if hardware face detector hasn't seen a face in > 600 ms
-                    if (running && now - lastHwFaceMs > 600L && now - lastProcessMs >= 220L) {
+                    if (running && now - lastHwFaceMs > 600L && now - lastProcessMs >= 200L) {
                         lastProcessMs = now
                         val est = detectSoftwareFace(img, swIntrinsics, landscapeFlag)
                         val pose = if (est != null) {
@@ -292,7 +414,7 @@ class LiveHeadTracker {
                                                 ) {
                                                     if (!running) return
                                                     val now = System.currentTimeMillis()
-                                                    if (now - lastProcessMs < 155L) return // ~6 Hz throttle
+                                                    if (now - lastProcessMs < 65L) return // ~15 Hz hardware ISP rate
                                                     lastProcessMs = now
 
                                                     val faces = result.get(CaptureResult.STATISTICS_FACES)
@@ -370,6 +492,11 @@ class LiveHeadTracker {
     fun stop() {
         synchronized(lock) {
             running = false
+            gyroListener?.let { listener ->
+                runCatching { sensorManager?.unregisterListener(listener) }
+            }
+            gyroListener = null
+            sensorManager = null
             runCatching { captureSession?.stopRepeating() }
             runCatching { captureSession?.close() }
             captureSession = null

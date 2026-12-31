@@ -614,4 +614,34 @@ class AutoCalibrationMathTest {
         }
         assertEquals("Sustained tilted posture with micro-tremor must classify as HANDHELD", com.example.data.AuraSurfaceMode.HANDHELD, mode)
     }
+
+    @Test
+    fun headPoseSmootherTracksFastMotionWithOneEuroAndGyroFeedForward() {
+        val smoother = LiveHeadTracker.HeadPoseSmoother(fallbackDistMeters = 0.55f)
+        smoother.onFaceDetected(rawXMeters = 0.0f, rawDistMeters = 0.55f, nowMs = 1_000L)
+
+        // 1. Stationary MEMS gyro noise (< 0.04 rad/s) must be strictly ignored
+        val noiseRes = smoother.onGyroYawRate(yawRadPerSec = 0.025f, dtSec = 0.020f, nowMs = 1_020L)
+        assertEquals("Sub-threshold MEMS gyro noise must return null", null, noiseRes)
+
+        // 2. Real handheld yaw rotation (-1.4 rad/s -> listener shifts right +x) responds immediately without waiting for camera
+        val gyroRes = smoother.onGyroYawRate(yawRadPerSec = -1.4f, dtSec = 0.020f, nowMs = 1_040L)
+        assertTrue("Active handheld yaw must publish immediate feed-forward pose", gyroRes != null)
+        assertTrue(
+            "Negative yaw rate (tablet rotated right) must shift listener x positive (got ${gyroRes!!.xMeters})",
+            gyroRes.xMeters > 0.008f && gyroRes.xMeters <= 0.03f,
+        )
+
+        // 3. Fast lateral step (+12 cm) at 15 Hz (65 ms frames) locks rapidly via 1-Euro velocity filter + 45 ms lead
+        val fastSmoother = LiveHeadTracker.HeadPoseSmoother(fallbackDistMeters = 0.55f)
+        fastSmoother.onFaceDetected(rawXMeters = 0.0f, rawDistMeters = 0.55f, nowMs = 2_000L)
+        var pose = fastSmoother.onFaceDetected(rawXMeters = 0.12f, rawDistMeters = 0.55f, nowMs = 2_065L)
+        for (k in 2..4) {
+            pose = fastSmoother.onFaceDetected(rawXMeters = 0.12f, rawDistMeters = 0.55f, nowMs = 2_000L + k * 65L)
+        }
+        assertTrue(
+            "1-Euro + predictive lead must lock >= 8 cm within 4 frames (260 ms) of a 12 cm step (got ${pose.xMeters})",
+            pose.xMeters in 0.08f..0.145f,
+        )
+    }
 }

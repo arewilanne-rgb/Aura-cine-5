@@ -7,6 +7,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -188,8 +189,15 @@ class Spatial : DspStage {
     private var sdLand = -1
     private var sdS8uCal = -1
     private var sdLive = -1
+    private var sdRoomVer = -1
     private var sdSym = true
     private var sdActiveDirty = false
+    private val sdRoomRegBands = DoubleArray(9)
+    private val sdRoomFreqs9 = doubleArrayOf(125.0, 220.0, 400.0, 720.0, 1300.0, 2300.0, 4000.0, 6800.0, 10500.0)
+    private val sdRoomFreqs5 = doubleArrayOf(140.0, 320.0, 750.0, 1800.0, 4200.0)
+    private var sdRoomBandCount = 9
+    private var sdRoomRegActive = false
+    private var sdRoomRegVersion = 0
 
     // Chantier 2.2: Directional ER pan tracker + damped contralateral bounce + zero-alloc helper outputs
     private var erPanEnvL = 0.0
@@ -528,6 +536,67 @@ class Spatial : DspStage {
     internal fun sdTapCount(): Int = sdK
     internal fun sdTapL(idx: Int): Double = sdHL[idx].toDouble()
     internal fun sdTapR(idx: Int): Double = sdHR[idx].toDouble()
+    internal fun isRoomXtcRegularizationActive(): Boolean = sdRoomRegActive
+
+    /**
+     * Reuses the already-measured Room Auto-EQ bands to compute a per-frequency Tikhonov regularization
+     * profile `beta_room(f)` for the Wiener-Hopf Stereo-Dipole XTC solver:
+     * - 0.00e+0 bit-exact bypass when uncalibrated or [roomEqEnabled] is false.
+     * - Smoothly relaxes XTC gain strictly at measured early-reflection comb notches or strong L/R wall asymmetry.
+     */
+    fun configureRoomXtcRegularization(
+        roomEqEnabled: Boolean,
+        leftBandsDb: List<Float>,
+        rightBandsDb: List<Float>,
+    ) {
+        val cnt = if (leftBandsDb.size == 9) 9 else if (leftBandsDb.size == 5) 5 else 0
+        if (!roomEqEnabled || cnt == 0) {
+            if (sdRoomRegActive) {
+                sdRoomRegBands.fill(0.0)
+                sdRoomRegActive = false
+                sdRoomRegVersion++
+            }
+            return
+        }
+        val useR = if (rightBandsDb.size == cnt) rightBandsDb else leftBandsDb
+        var changed = (cnt != sdRoomBandCount)
+        var anyActive = false
+        for (i in 0 until cnt) {
+            val l = leftBandsDb[i].toDouble().let { if (it.isFinite()) it.coerceIn(-4.0, 4.0) else 0.0 }
+            val r = useR[i].toDouble().let { if (it.isFinite()) it.coerceIn(-4.0, 4.0) else 0.0 }
+            val magDb = 0.5 * (abs(l) + abs(r))
+            val asymDb = abs(l - r)
+            val magNorm = ((magDb - 1.0) / 3.0).coerceIn(0.0, 1.0)
+            val asymNorm = ((asymDb - 0.6) / 2.4).coerceIn(0.0, 1.0)
+            val anom = 0.65 * magNorm + 0.35 * asymNorm
+            val reg = 0.085 * anom * anom
+            if (reg > 1e-5) anyActive = true
+            if (abs(reg - sdRoomRegBands[i]) > 1e-4) changed = true
+            sdRoomRegBands[i] = reg
+        }
+        for (i in cnt until 9) {
+            if (sdRoomRegBands[i] != 0.0) changed = true
+            sdRoomRegBands[i] = 0.0
+        }
+        sdRoomBandCount = cnt
+        if (anyActive != sdRoomRegActive) changed = true
+        sdRoomRegActive = anyActive
+        if (changed) sdRoomRegVersion++
+    }
+
+    private fun evalRoomRegAtHz(fHz: Double): Double {
+        if (!sdRoomRegActive || fHz < 120.0 || fHz > 4200.0) return 0.0
+        val freqs = if (sdRoomBandCount == 9) sdRoomFreqs9 else sdRoomFreqs5
+        val last = sdRoomBandCount - 1
+        if (fHz <= freqs[0]) return sdRoomRegBands[0]
+        if (fHz >= freqs[last]) return sdRoomRegBands[last]
+        var idx = 0
+        while (idx < last - 1 && fHz > freqs[idx + 1]) idx++
+        val f0 = freqs[idx]
+        val f1 = freqs[idx + 1]
+        val t = (ln(fHz / f0) / ln(f1 / f0)).coerceIn(0.0, 1.0)
+        return sdRoomRegBands[idx] * (1.0 - t) + sdRoomRegBands[idx + 1] * t
+    }
 
     /**
      * Bond #2: Builds causal minimum-phase regularized 2x2 FIR XTC delta taps (`H_inv - I`)
@@ -751,8 +820,9 @@ class Spatial : DspStage {
                 val wLoIn = smoothStep(245.0, 390.0, f)
                 val wHiOut = smoothStep(fHiS, fHiE, f)
                 val wSep = caus * wLoIn * (1.0 - wHiOut) * sepTrackBoost
+                val roomReg = if (sdRoomRegActive) evalRoomRegAtHz(f) * wLoIn * (1.0 - wHiOut) else 0.0
                 val wReg = (0.0020 * wSep + regLo * (1.0 - smoothStep(230.0, 660.0, f))) * regTrackScale +
-                    0.24 * (1.0 - wLoIn) + 0.72 * wHiOut
+                    0.24 * (1.0 - wLoIn) + 0.72 * wHiOut + roomReg
                 val wCol = 0.009 * wSep + 0.85 * smoothStep(1750.0, 2220.0, f)
                 val mAk = mult * ((wSep + wCol) * a2 + wReg)
                 val mBr = mult * wSep * (aRe * rRe + aIm * rIm)
@@ -805,6 +875,7 @@ class Spatial : DspStage {
         sdLand = if (isLand) 1 else 0
         sdS8uCal = if (s8uCal) 1 else 0
         sdLive = if (liveTracked) 1 else 0
+        sdRoomVer = sdRoomRegVersion
     }
 
     override fun process(frame: DspFrame) {
@@ -1421,7 +1492,7 @@ class Spatial : DspStage {
             val liveI = if (liveTracked) 1 else 0
             if (sdD < 0.0 || abs(d - sdD) > 0.005 || abs(hxEff - sdHx) > 0.002 ||
                 abs(spk - sdSpk) > 0.002 || abs(calOffS - sdCal) > 2e-6 ||
-                landI != sdLand || s8uI != sdS8uCal || liveI != sdLive
+                landI != sdLand || s8uI != sdS8uCal || liveI != sdLive || sdRoomVer != sdRoomRegVersion
             ) {
                 rebuildXtcStereoDipole(d, hxEff, spk, calOffS, isLand, s8uCal, liveTracked)
             }

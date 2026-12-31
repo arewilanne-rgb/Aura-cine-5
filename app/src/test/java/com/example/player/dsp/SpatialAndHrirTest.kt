@@ -1012,5 +1012,76 @@ class SpatialAndHrirTest {
         assertTrue("Normal 82 Hz music must keep voice-coil temp below 0.045 threshold (got $tempNormal)", tempNormal < 0.045)
         assertTrue("Sustained 62 Hz high-power overload must engage coil thermal guard (>0.045, got $tempOverload)", tempOverload > 0.045)
     }
+
+    @Test
+    fun roomAwareXtcRegularizationBypassesFlatRoomAndDampsMeasuredNotch() {
+        val d = 0.55
+        val spkHalf = 0.163
+
+        val spBase = Spatial().apply { prepare(sampleRate) }
+        spBase.rebuildXtcStereoDipole(d = d, hx = 0.0, spkHalf = spkHalf, calOffS = 0.0, isLand = true, s8uCal = true)
+
+        // 1. roomEqEnabled=false or gentle <= 1.0 dB room bands must produce exact 0.00e+0 identical FIR taps
+        val spOff = Spatial().apply { prepare(sampleRate) }
+        spOff.configureRoomXtcRegularization(
+            roomEqEnabled = false,
+            leftBandsDb = listOf(0f, 0f, 0f, 0f, -4.0f, -3.5f, 0f, 0f, 0f),
+            rightBandsDb = listOf(0f, 0f, 0f, 0f, -1.0f, -0.5f, 0f, 0f, 0f),
+        )
+        spOff.rebuildXtcStereoDipole(d = d, hx = 0.0, spkHalf = spkHalf, calOffS = 0.0, isLand = true, s8uCal = true)
+
+        val spFlat = Spatial().apply { prepare(sampleRate) }
+        spFlat.configureRoomXtcRegularization(
+            roomEqEnabled = true,
+            leftBandsDb = listOf(0.4f, -0.5f, 0.3f, -0.6f, 0.8f, -0.7f, 0.5f, -0.4f, 0.2f),
+            rightBandsDb = listOf(0.3f, -0.4f, 0.3f, -0.5f, 0.7f, -0.6f, 0.5f, -0.4f, 0.2f),
+        )
+        spFlat.rebuildXtcStereoDipole(d = d, hx = 0.0, spkHalf = spkHalf, calOffS = 0.0, isLand = true, s8uCal = true)
+
+        val kTaps = spBase.sdTapCount()
+        var maxOffDiff = 0.0
+        var maxFlatDiff = 0.0
+        for (k in 0 until kTaps) {
+            maxOffDiff = maxOf(maxOffDiff, abs(spBase.sdTapL(k) - spOff.sdTapL(k)), abs(spBase.sdTapR(k) - spOff.sdTapR(k)))
+            maxFlatDiff = maxOf(maxFlatDiff, abs(spBase.sdTapL(k) - spFlat.sdTapL(k)), abs(spBase.sdTapR(k) - spFlat.sdTapR(k)))
+        }
+        assertEquals("Disabled room EQ must yield exact 0.00e+0 identical XTC taps", 0.0, maxOffDiff, 0.0)
+        assertEquals("Flat <=1.0 dB room EQ must yield exact 0.00e+0 identical XTC taps", 0.0, maxFlatDiff, 0.0)
+
+        // 2. Severe asymmetric measured room notch at 720 Hz & 1300 Hz (9-band indices 4 & 5) damps XTC gain selectively there
+        val spRoom = Spatial().apply { prepare(sampleRate) }
+        spRoom.configureRoomXtcRegularization(
+            roomEqEnabled = true,
+            leftBandsDb = listOf(0f, 0f, 0f, 0f, -4.0f, -3.8f, 0f, 0f, 0f),
+            rightBandsDb = listOf(0f, 0f, 0f, 0f, -1.0f, -1.0f, 0f, 0f, 0f),
+        )
+        spRoom.rebuildXtcStereoDipole(d = d, hx = 0.0, spkHalf = spkHalf, calOffS = 0.0, isLand = true, s8uCal = true)
+
+        fun evalSdMagDb(sp: Spatial, fHz: Double): Double {
+            var re = 0.0
+            var im = 0.0
+            for (k in 0 until sp.sdTapCount()) {
+                val ang = -2.0 * PI * fHz * k / sampleRate
+                val t = sp.sdTapL(k)
+                re += t * cos(ang)
+                im += t * sin(ang)
+            }
+            return 20.0 * log10(hypot(re, im) + 1e-12)
+        }
+
+        val baseNotchDb = evalSdMagDb(spBase, 1000.0)
+        val roomNotchDb = evalSdMagDb(spRoom, 1000.0)
+        val baseCleanDb = evalSdMagDb(spBase, 400.0)
+        val roomCleanDb = evalSdMagDb(spRoom, 400.0)
+
+        assertTrue(
+            "Room-aware regularization must measurably damp XTC drive at measured 720-1300 Hz notch (room=$roomNotchDb dB vs base=$baseNotchDb dB)",
+            roomNotchDb < baseNotchDb - 0.15,
+        )
+        assertTrue(
+            "Room-aware regularization must preserve clean 400 Hz passband within 0.20 dB (room=$roomCleanDb dB vs base=$baseCleanDb dB)",
+            abs(roomCleanDb - baseCleanDb) < 0.20,
+        )
+    }
 }
 

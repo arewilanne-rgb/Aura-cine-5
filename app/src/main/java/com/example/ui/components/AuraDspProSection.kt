@@ -54,6 +54,7 @@ import com.example.data.AuraDeviceProfile
 import com.example.data.AuraSceneRespiration
 import com.example.data.AuraSettings
 import com.example.data.AuraSoundLook
+import com.example.data.AuraSpaceMode
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -700,6 +701,8 @@ fun AuraSceneFineTuningSection(
             color = colorScheme.primary
         )
 
+        val isDolbySpace = settings.space == AuraSpaceMode.DOLBY
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -712,47 +715,18 @@ fun AuraSceneFineTuningSection(
                 modifier = Modifier.weight(1f)
             )
             DspToggleCard(
-                label = stringResource(R.string.toggle_dolby_env),
-                checked = settings.dolbyEnv,
-                onCheckedChange = onToggleDolbyEnv,
-                testTag = "toggle_dolby_env",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            DspToggleCard(
-                label = stringResource(R.string.toggle_dolby_fit),
-                checked = settings.dolbyFit,
-                onCheckedChange = onToggleDolbyFit,
-                testTag = "toggle_dolby_fit",
-                badge = stringResource(R.string.dsp_badge_web_only),
-                modifier = Modifier.weight(1f)
-            )
-            DspToggleCard(
-                label = stringResource(R.string.toggle_dolby_steer),
-                checked = settings.dolbySteer,
-                onCheckedChange = onToggleDolbySteer,
-                testTag = "toggle_dolby_steer",
-                badge = stringResource(R.string.dsp_badge_web_only),
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            DspToggleCard(
                 label = stringResource(R.string.toggle_height_sound),
                 checked = settings.heightSound,
                 onCheckedChange = onToggleHeightSound,
                 testTag = "toggle_height_sound",
                 modifier = Modifier.weight(1f)
             )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             DspToggleCard(
                 label = stringResource(R.string.toggle_path_on),
                 checked = settings.pathOn,
@@ -761,6 +735,41 @@ fun AuraSceneFineTuningSection(
                 badge = stringResource(R.string.dsp_badge_web_only),
                 modifier = Modifier.weight(1f)
             )
+            if (isDolbySpace) {
+                DspToggleCard(
+                    label = stringResource(R.string.toggle_dolby_env),
+                    checked = settings.dolbyEnv,
+                    onCheckedChange = onToggleDolbyEnv,
+                    testTag = "toggle_dolby_env",
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+
+        if (isDolbySpace) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                DspToggleCard(
+                    label = stringResource(R.string.toggle_dolby_fit),
+                    checked = settings.dolbyFit,
+                    onCheckedChange = onToggleDolbyFit,
+                    testTag = "toggle_dolby_fit",
+                    badge = stringResource(R.string.dsp_badge_web_only),
+                    modifier = Modifier.weight(1f)
+                )
+                DspToggleCard(
+                    label = stringResource(R.string.toggle_dolby_steer),
+                    checked = settings.dolbySteer,
+                    onCheckedChange = onToggleDolbySteer,
+                    testTag = "toggle_dolby_steer",
+                    badge = stringResource(R.string.dsp_badge_web_only),
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
         // Precision DSP fine-tuning sliders
@@ -780,14 +789,16 @@ fun AuraSceneFineTuningSection(
             onValueChange = onTuneBurstChange,
             testTag = "slider_tune_burst",
         )
-        DspSliderRow(
-            label = stringResource(R.string.slider_tune_env),
-            value = settings.tuneEnvDb,
-            valueRange = 0f..6.0f,
-            valueText = String.format(Locale.FRANCE, "+%.1f dB", settings.tuneEnvDb),
-            onValueChange = onTuneEnvDbChange,
-            testTag = "slider_tune_env",
-        )
+        if (isDolbySpace) {
+            DspSliderRow(
+                label = stringResource(R.string.slider_tune_env),
+                value = settings.tuneEnvDb,
+                valueRange = 0f..6.0f,
+                valueText = String.format(Locale.FRANCE, "+%.1f dB", settings.tuneEnvDb),
+                onValueChange = onTuneEnvDbChange,
+                testTag = "slider_tune_env",
+            )
+        }
         DspSliderRow(
             label = stringResource(R.string.slider_impact_attack),
             value = settings.impactAttackMs.coerceIn(3f, 10f),

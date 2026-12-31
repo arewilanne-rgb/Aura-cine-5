@@ -7,7 +7,7 @@ enum class AuraSpaceMode(val wireValue: String) {
 
     companion object {
         fun fromWire(value: String?): AuraSpaceMode =
-            entries.firstOrNull { it.wireValue == value } ?: DOLBY
+            entries.firstOrNull { it.wireValue == value } ?: AURA
     }
 }
 
@@ -132,7 +132,7 @@ data class AuraSettings(
     val punch: Float = 0.50f,
     val room: Float = 0.50f,
     val cinema: Boolean = false,
-    val space: AuraSpaceMode = AuraSpaceMode.DOLBY,
+    val space: AuraSpaceMode = AuraSpaceMode.AURA,
     val look: AuraSoundLook = AuraSoundLook.AUTO,
     val dist: Float = 0.55f,
     val spkHalfMeters: Float = 0f, // 0f = auto from active DeviceProfile (0.159m S8U landscape, 0.155m generic)

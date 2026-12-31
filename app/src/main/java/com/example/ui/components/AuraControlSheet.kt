@@ -508,8 +508,8 @@ fun AuraControlSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val modes = listOf(
-                    AuraSpaceMode.DOLBY to stringResource(R.string.space_dolby),
                     AuraSpaceMode.AURA to stringResource(R.string.space_aura),
+                    AuraSpaceMode.DOLBY to stringResource(R.string.space_dolby),
                     AuraSpaceMode.STEREO to stringResource(R.string.space_stereo),
                 )
                 modes.forEach { (mode, label) ->
