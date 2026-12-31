@@ -41,8 +41,6 @@ class SubBass : DspStage {
     // at 78 Hz for constructive parallel summation with mid, while excSafe gates <48 Hz excursion to 0 dB)
     private val cleanBassHpf1 = MonoBiquad()
     private val cleanBassLpf = MonoBiquad()
-    private val cbHarmPreLp1 = MonoBiquad()
-    private val cbHarmPreLp2 = MonoBiquad()
     private val cleanBassHarmBp = MonoBiquad()
 
     private var sampleRateHz = 48000.0
@@ -128,9 +126,6 @@ class SubBass : DspStage {
         val l10 = DspTuning.L10_Neural4Stem
         cleanBassHpf1.setHighPass(sampleRateHz, l10.CLEAN_BASS_HPF_HZ, 0.7071)
         cleanBassLpf.setLowPass(sampleRateHz, l10.CLEAN_BASS_LPF_HZ, 0.7071)
-        // Strict 4th-order Butterworth 115 Hz LPF on the H2/H3 harmonic tap only (keeps 60-138 Hz fundamental intact)
-        cbHarmPreLp1.setLowPass(sampleRateHz, 115.0, 0.541196100146197)
-        cbHarmPreLp2.setLowPass(sampleRateHz, 115.0, 1.3065629648763766)
         cleanBassHarmBp.setBandPass(sampleRateHz, 165.0, 1.15)
         cpAtk = 1.0 - exp(-1.0 / (sampleRateHz * l4.CINEMA_PUNCH_ATK_MS * 0.001))
         cpDec = exp(-1.0 / (sampleRateHz * l4.CINEMA_PUNCH_DECAY_MS * 0.001))
@@ -190,8 +185,6 @@ class SubBass : DspStage {
         cinemaPunchH2Bp.resetState()
         cleanBassHpf1.resetState()
         cleanBassLpf.resetState()
-        cbHarmPreLp1.resetState()
-        cbHarmPreLp2.resetState()
         cleanBassHarmBp.resetState()
         cinemaPunchEnv = 0.0; cpSigEnv = 0.0; lastCinemaPunchEnv = 0.0
         sfxLoFast = 0.0; sfxLoSlow = 0.0
@@ -538,23 +531,27 @@ class SubBass : DspStage {
                 val cbScale = (frame.subBoostSm / 0.24).coerceIn(0.35, 1.35) * frame.quietFloorGate * cbDynScale
                 val cbGain = excSafe * ovSafe * nightSafe * widthSafe * vocSafe * frame.stemBassClean * cbDepth * cbScale
                 val cbFundClean = cbFund * specBassGain
-                val cbHarmIn = if (!frame.heritageActive) {
-                    cbHarmPreLp2.process(cbHarmPreLp1.process(cbFundClean))
+                val cbH2Raw: Double
+                val cbH3Raw: Double
+                if (!frame.heritageActive) {
+                    // Amplitude-proportional harmonic scaling: |uCb| <= 1.0 strictly eliminates attack-lag H3 blowup
+                    val cbDenom = max(cleanBassFundEnv * 1.5707963267948966, abs(cbFundClean)) + 1e-4
+                    val uCb = cbFundClean / cbDenom
+                    cbH2Raw = (uCb * uCb - 0.5) * 0.80 * cbDenom
+                    cbH3Raw = (uCb * uCb * uCb - 0.75 * uCb) * 0.36 * cbDenom *
+                        (1.0 - 0.62 * doubleBassW) * (0.42 + 0.58 * max(impactBodyEnv, frame.stemSfx))
                 } else {
-                    cbHarmPreLp1.process(0.0)
-                    cbHarmPreLp2.process(0.0)
-                    cbFundClean
+                    val cbEnvRef = cleanBassFundEnv + 1e-4
+                    val uCb = (cbFundClean / cbEnvRef).coerceIn(-2.0, 2.0)
+                    cbH2Raw = (uCb * uCb - 0.5) * 0.5 * cleanBassFundEnv
+                    cbH3Raw = (uCb * uCb * uCb - 0.75 * uCb) * 0.30 * cleanBassFundEnv *
+                        (1.0 - 0.62 * doubleBassW) * (0.42 + 0.58 * max(impactBodyEnv, frame.stemSfx))
                 }
-                val cbEnvRef = cleanBassFundEnv + 1e-4
-                val uCb = (cbHarmIn / cbEnvRef).coerceIn(-2.0, 2.0)
-                val cbH2Raw = (uCb * uCb - 0.5) * 0.5 * cleanBassFundEnv
-                val cbH3Raw = (uCb * uCb * uCb - 0.75 * uCb) * 0.30 * cleanBassFundEnv *
-                    (1.0 - 0.62 * doubleBassW) * (0.42 + 0.58 * max(impactBodyEnv, frame.stemSfx))
                 val cbNonVocHarm = cleanBassHarmBp.process(cbH2Raw + cbH3Raw)
                 val cbNonVocPurity = (1.0 - smoothStep(0.10, 0.30, frame.stemVoice)) *
                     smoothStep(0.18, 0.52, max(frame.stemMusic, frame.stemSfx))
                 val cbHarmGate = smoothStep(0.0015, 0.006, cleanBassFundEnv)
-                val cbHarmBoost = 0.56 * (0.55 + 0.45 * cbNonVocPurity) * harmSelfBackoff * cbHarmGate * (1.0 + 0.32 * fmEff)
+                val cbHarmBoost = 0.48 * (0.55 + 0.45 * cbNonVocPurity) * harmSelfBackoff * cbHarmGate * (1.0 + 0.32 * fmEff)
                 val cbFundExtra = 0.08 * cbNonVocPurity * cbFundClean
                 val cbSig = cbGain * (
                     (l10.CLEAN_BASS_FUND_GAIN * cbFundClean + cbFundExtra) +
@@ -564,8 +561,6 @@ class SubBass : DspStage {
                 subTotalL += cbSig
                 subTotalR += cbSig
             } else {
-                cbHarmPreLp1.process(0.0)
-                cbHarmPreLp2.process(0.0)
                 cleanBassHarmBp.process(0.0)
             }
         }

@@ -156,12 +156,12 @@ class Spatial : DspStage {
     private var xtcFirDiag = FloatArray(32)
     private var xtcFirCrossL = FloatArray(32)
     private var xtcFirCrossR = FloatArray(32)
-    private val xtcFirReD = DoubleArray(129)
-    private val xtcFirImD = DoubleArray(129)
-    private val xtcFirReL = DoubleArray(129)
-    private val xtcFirImL = DoubleArray(129)
-    private val xtcFirReR = DoubleArray(129)
-    private val xtcFirImR = DoubleArray(129)
+    private val xtcFirReD = DoubleArray(65)
+    private val xtcFirImD = DoubleArray(65)
+    private val xtcFirReL = DoubleArray(65)
+    private val xtcFirImL = DoubleArray(65)
+    private val xtcFirReR = DoubleArray(65)
+    private val xtcFirImR = DoubleArray(65)
     private var xtcFirTauL = -1.0
     private var xtcFirTauR = -1.0
     private var xtcFirGL = -1.0
@@ -548,8 +548,8 @@ class Spatial : DspStage {
         shadowFcHz: Double,
     ) {
         val fs = sampleRateHz
-        val m = if (fs > 50000.0) 256 else 128
-        val halfM = m / 2
+        val m = 128
+        val halfM = 64
         val kTaps = xtcFirK
         val tauAvg = 0.5 * (tauL + tauR)
         val fComb = 1.0 / max(1e-5, tauL + tauR)
@@ -964,8 +964,15 @@ class Spatial : DspStage {
                 dHpL += 0.58 * (domeElevTopL - domeElevLoL) - 0.22 * (dHpL - domeElevTopL)
                 dHpR += 0.58 * (domeElevTopR - domeElevLoR) - 0.22 * (dHpR - domeElevTopR)
             }
-            domeSigL = dScale * dHpL
-            domeSigR = dScale * dHpR
+            val trDriveD = ((frame.impactBoost - 1.0) * 2.2).coerceIn(0.0, 1.0)
+            val trLockD = if (spkNext) (1.0 - 0.60 * trDriveD) else 1.0
+            val cohDiffuseD = if (spkNext) {
+                (1.0 - 0.55 * ((frame.stftCoherence - 0.35).coerceAtLeast(0.0) / 0.65) * (1.0 - 0.55 * frame.stemAmb)).coerceIn(0.32, 1.0)
+            } else {
+                1.0
+            }
+            domeSigL = dScale * trLockD * cohDiffuseD * dHpL
+            domeSigR = dScale * trLockD * cohDiffuseD * dHpR
         } else {
             domeLpL *= 0.98; domeLpR *= 0.98
             domeElevLoL *= 0.96; domeElevLoR *= 0.96
@@ -1248,13 +1255,21 @@ class Spatial : DspStage {
         val l5 = DspTuning.L5_SideAndSpatial
         val l10 = DspTuning.L10_Neural4Stem
         val surDiff = if (frame.hasDiscreteMultichannel) 0.38 * (frame.surL - frame.surR) else 0.0
+        val trDriveF = ((frame.impactBoost - 1.0) * 2.2).coerceIn(0.0, 1.0)
+        val trLockF = if (spkNext) (1.0 - 0.62 * trDriveF) else 1.0
+        val cohDiffuseF = if (spkNext) {
+            (1.0 - 0.55 * ((frame.stftCoherence - 0.35).coerceAtLeast(0.0) / 0.65) *
+                (1.0 - 0.60 * max(frame.musicPureScore, max(frame.stemAmb, frame.stemAmbDiffSimult)))).coerceIn(0.28, 1.0)
+        } else {
+            1.0
+        }
         val fdnInput = if (spkNext && (frame.stemAmbMaskDiffuse > 0.05 || frame.stemAmb > 0.05 || frame.stemMusic > 0.20)) {
             val fdnSpecBlend = (0.92 * smoothStep(0.08, 0.36, max(max(frame.stemAmb, frame.stemAmbDiffSimult), 0.70 * frame.stemMusic * (1.0 - 0.85 * frame.stemVoice)))).coerceIn(0.0, 0.92)
             val soloVoiceAtten = 1.0 - 0.72 * smoothStep(0.32, 0.72, frame.stemVoice * (1.0 - 0.70 * frame.stemMusic))
             val specAmb = if (frame.hasDiscreteMultichannel) surDiff else frame.stemAmbAudio
-            ((sideOut + surDiff) * (1.0 - fdnSpecBlend) + specAmb * fdnSpecBlend) * soloVoiceAtten
+            ((sideOut + surDiff) * (1.0 - fdnSpecBlend) + specAmb * fdnSpecBlend) * soloVoiceAtten * trLockF * cohDiffuseF
         } else {
-            sideOut + surDiff
+            (sideOut + surDiff) * trLockF * cohDiffuseF
         }
         fdnPreBuf[fdnPreW] = fdnInput.toFloat()
         val preDelayed = fdnPreBuf[(fdnPreW - fdnPreTap) and fdnPreMask].toDouble()
