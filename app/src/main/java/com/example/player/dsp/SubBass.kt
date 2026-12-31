@@ -128,9 +128,9 @@ class SubBass : DspStage {
         val l10 = DspTuning.L10_Neural4Stem
         cleanBassHpf1.setHighPass(sampleRateHz, l10.CLEAN_BASS_HPF_HZ, 0.7071)
         cleanBassLpf.setLowPass(sampleRateHz, l10.CLEAN_BASS_LPF_HZ, 0.7071)
-        // Strict 4th-order Butterworth 110 Hz LPF on the H2/H3 harmonic tap only (keeps 60-138 Hz fundamental intact)
-        cbHarmPreLp1.setLowPass(sampleRateHz, 110.0, 0.541196100146197)
-        cbHarmPreLp2.setLowPass(sampleRateHz, 110.0, 1.3065629648763766)
+        // Strict 4th-order Butterworth 115 Hz LPF on the H2/H3 harmonic tap only (keeps 60-138 Hz fundamental intact)
+        cbHarmPreLp1.setLowPass(sampleRateHz, 115.0, 0.541196100146197)
+        cbHarmPreLp2.setLowPass(sampleRateHz, 115.0, 1.3065629648763766)
         cleanBassHarmBp.setBandPass(sampleRateHz, 165.0, 1.15)
         cpAtk = 1.0 - exp(-1.0 / (sampleRateHz * l4.CINEMA_PUNCH_ATK_MS * 0.001))
         cpDec = exp(-1.0 / (sampleRateHz * l4.CINEMA_PUNCH_DECAY_MS * 0.001))
@@ -554,7 +554,7 @@ class SubBass : DspStage {
                 val cbNonVocPurity = (1.0 - smoothStep(0.10, 0.30, frame.stemVoice)) *
                     smoothStep(0.18, 0.52, max(frame.stemMusic, frame.stemSfx))
                 val cbHarmGate = smoothStep(0.0015, 0.006, cleanBassFundEnv)
-                val cbHarmBoost = 0.48 * (0.55 + 0.45 * cbNonVocPurity) * harmSelfBackoff * cbHarmGate * (1.0 + 0.32 * fmEff)
+                val cbHarmBoost = 0.56 * (0.55 + 0.45 * cbNonVocPurity) * harmSelfBackoff * cbHarmGate * (1.0 + 0.32 * fmEff)
                 val cbFundExtra = 0.08 * cbNonVocPurity * cbFundClean
                 val cbSig = cbGain * (
                     (l10.CLEAN_BASS_FUND_GAIN * cbFundClean + cbFundExtra) +

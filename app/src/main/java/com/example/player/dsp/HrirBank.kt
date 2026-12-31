@@ -92,28 +92,23 @@ class HrirBank {
      * to [outDeltaL] and [outDeltaR] with zero heap allocations.
      */
     fun process(inL: Double, inR: Double, profileIdx: Int) {
-        ringL[writeIdx] = inL
-        ringR[writeIdx] = inR
+        val sideIn = 0.5 * (inL - inR)
+        ringL[writeIdx] = sideIn
 
         val hI = ipsi[profileIdx.coerceIn(0, 2)]
         val hC = contra[profileIdx.coerceIn(0, 2)]
 
-        var accL = 0.0
-        var accR = 0.0
+        var accS = 0.0
         var rIdx = writeIdx
         for (k in 0 until TAPS) {
-            val sL = ringL[rIdx]
-            val sR = ringR[rIdx]
-            val wi = hI[k]
-            val wc = hC[k]
-            accL += wi * sL + wc * sR
-            accR += wi * sR + wc * sL
+            accS += (hI[k] - hC[k]) * ringL[rIdx]
             rIdx = (rIdx - 1) and MASK
         }
         writeIdx = (writeIdx + 1) and MASK
 
-        outDeltaL = accL - inL
-        outDeltaR = accR - inR
+        val deltaS = accS - sideIn
+        outDeltaL = deltaS
+        outDeltaR = -deltaS
     }
 
     private fun buildProfile(
