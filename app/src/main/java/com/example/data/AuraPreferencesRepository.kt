@@ -66,6 +66,8 @@ class AuraPreferencesRepository(private val context: Context) {
         val ROOM_EQ_BANDS_RIGHT_CSV = stringPreferencesKey("room_eq_bands_right_csv")
         val ROOM_LR_GAIN_TRIM_DB = floatPreferencesKey("room_lr_gain_trim_db")
         val ROOM_LR_DELAY_MICROS = floatPreferencesKey("room_lr_delay_micros")
+        val ROOM_PHASE_FIR_LEFT_CSV = stringPreferencesKey("room_phase_fir_left_csv")
+        val ROOM_PHASE_FIR_RIGHT_CSV = stringPreferencesKey("room_phase_fir_right_csv")
         val ROOM_EQ_ENABLED = booleanPreferencesKey("room_eq_enabled")
         val SURFACE_MODE = stringPreferencesKey("surface_mode")
         val SYSTEM_DSP_COMPAT = booleanPreferencesKey("system_dsp_compat")
@@ -132,6 +134,8 @@ class AuraPreferencesRepository(private val context: Context) {
             roomEqBandsRightDb = prefs[Keys.ROOM_EQ_BANDS_RIGHT_CSV]?.let { decodeRoomEqBands(it) },
             roomLrGainTrimDb = (prefs[Keys.ROOM_LR_GAIN_TRIM_DB] ?: 0f).coerceIn(-2.0f, 2.0f),
             roomLrDelayMicros = (prefs[Keys.ROOM_LR_DELAY_MICROS] ?: 0f).coerceIn(-1500f, 1500f),
+            roomPhaseFirLeft = decodeRoomPhaseFir(prefs[Keys.ROOM_PHASE_FIR_LEFT_CSV]),
+            roomPhaseFirRight = decodeRoomPhaseFir(prefs[Keys.ROOM_PHASE_FIR_RIGHT_CSV]),
             roomEqEnabled = prefs[Keys.ROOM_EQ_ENABLED] ?: false,
             surfaceMode = AuraSurfaceMode.fromWire(prefs[Keys.SURFACE_MODE]),
             systemDspCompat = prefs[Keys.SYSTEM_DSP_COMPAT] ?: false,
@@ -213,6 +217,18 @@ class AuraPreferencesRepository(private val context: Context) {
             }
             prefs[Keys.ROOM_LR_GAIN_TRIM_DB] = settings.roomLrGainTrimDb.coerceIn(-2.0f, 2.0f)
             prefs[Keys.ROOM_LR_DELAY_MICROS] = settings.roomLrDelayMicros.coerceIn(-1500f, 1500f)
+            val safeFirL = AuraSettings.sanitizeRoomPhaseFir(settings.roomPhaseFirLeft)
+            val safeFirR = AuraSettings.sanitizeRoomPhaseFir(settings.roomPhaseFirRight)
+            if (safeFirL.isNotEmpty()) {
+                prefs[Keys.ROOM_PHASE_FIR_LEFT_CSV] = encodeRoomPhaseFir(safeFirL)
+            } else {
+                prefs.remove(Keys.ROOM_PHASE_FIR_LEFT_CSV)
+            }
+            if (safeFirR.isNotEmpty()) {
+                prefs[Keys.ROOM_PHASE_FIR_RIGHT_CSV] = encodeRoomPhaseFir(safeFirR)
+            } else {
+                prefs.remove(Keys.ROOM_PHASE_FIR_RIGHT_CSV)
+            }
             prefs[Keys.ROOM_EQ_ENABLED] = settings.roomEqEnabled
             prefs[Keys.SURFACE_MODE] = settings.surfaceMode.wireValue
             prefs[Keys.SYSTEM_DSP_COMPAT] = settings.systemDspCompat
@@ -341,5 +357,17 @@ class AuraPreferencesRepository(private val context: Context) {
         } else {
             AuraSettings.DEFAULT_ROOM_EQ_BANDS
         }
+    }
+
+    private fun encodeRoomPhaseFir(taps: List<Float>): String {
+        val safe = AuraSettings.sanitizeRoomPhaseFir(taps)
+        if (safe.isEmpty()) return ""
+        return safe.joinToString(",") { String.format(java.util.Locale.US, "%.6f", it) }
+    }
+
+    private fun decodeRoomPhaseFir(raw: String?): List<Float> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val parsed = raw.split(",").mapNotNull { it.trim().toFloatOrNull() }
+        return AuraSettings.sanitizeRoomPhaseFir(parsed)
     }
 }

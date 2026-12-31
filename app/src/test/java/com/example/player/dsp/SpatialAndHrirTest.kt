@@ -802,5 +802,215 @@ class SpatialAndHrirTest {
         assertEquals("stftCoherence must have 0.0 drift when useCovPae is enabled", vmCohHp, vmCohSpk, 0.0)
         assertTrue("Centered voice over diffuse bed must keep stftCohObj low ($vmCohObj) so background stays natural", vmCohObj < 0.25)
     }
+
+    @Test
+    fun wienerHopfXtcLiveHeadTrackedTightensOffAxisSeparation() {
+        val d = 0.55
+        val spkHalf = 0.163
+        val hxOff = 0.08 // 8 cm off-axis lean tracked by front camera
+
+        val spStatic = Spatial().apply { prepare(sampleRate) }
+        spStatic.rebuildXtcStereoDipole(d = d, hx = hxOff, spkHalf = spkHalf, calOffS = 0.0, isLand = true, s8uCal = true, liveTracked = false)
+
+        val spLive = Spatial().apply { prepare(sampleRate) }
+        spLive.rebuildXtcStereoDipole(d = d, hx = hxOff, spkHalf = spkHalf, calOffS = 0.0, isLand = true, s8uCal = true, liveTracked = true)
+
+        val kTaps = spLive.sdTapCount()
+        assertEquals(64, kTaps)
+
+        var asymDiff = 0.0
+        var liveVsStaticDiff = 0.0
+        for (k in 0 until kTaps) {
+            val l = spLive.sdTapL(k)
+            val r = spLive.sdTapR(k)
+            assertTrue("Live tap L[$k] must be finite", l.isFinite())
+            assertTrue("Live tap R[$k] must be finite", r.isFinite())
+            asymDiff += abs(l - r)
+            liveVsStaticDiff += abs(l - spStatic.sdTapL(k)) + abs(r - spStatic.sdTapR(k))
+        }
+        assertTrue("Off-axis hx=8 cm must produce asymmetric L/R Wiener-Hopf taps (diff=$asymDiff)", asymDiff > 0.05)
+        assertTrue("liveTracked=true must actively tighten Wiener-Hopf taps vs static (diff=$liveVsStaticDiff)", liveVsStaticDiff > 0.05)
+
+        // Verify exact off-axis separation improvement under Brown-Duda plant at hx = +8 cm
+        fun evalOffAxisSepDb(sp: Spatial): Double {
+            val c = 343.0; val a = 0.0875; val inv2w0 = a / (2.0 * c)
+            val twoPi = 2.0 * PI; val halfPi = 0.5 * PI; val thMax = 2.6179938779914944
+            val tRef = d / c
+            val dx0 = -spkHalf - hxOff; val dx1 = spkHalf - hxOff
+            val r0 = hypot(dx0, d); val r1 = hypot(dx1, d)
+            val az0 = atan2(dx0, d); val az1 = atan2(dx1, d)
+            fun mkTh(az: Double, right: Boolean): Double {
+                var th = abs((if (right) halfPi else -halfPi) - az)
+                if (th > PI) th = twoPi - th
+                return th
+            }
+            fun lag(th: Double): Double = if (th < halfPi) -(a / c) * cos(th) else (a / c) * (th - halfPi)
+            val th00 = mkTh(az0, false); val th01 = mkTh(az1, false)
+            val th10 = mkTh(az0, true); val th11 = mkTh(az1, true)
+            val al00 = 1.05 + 0.95 * cos(min(th00, thMax) / thMax * PI)
+            val al01 = 1.05 + 0.95 * cos(min(th01, thMax) / thMax * PI)
+            val al10 = 1.05 + 0.95 * cos(min(th10, thMax) / thMax * PI)
+            val al11 = 1.05 + 0.95 * cos(min(th11, thMax) / thMax * PI)
+            val t00 = r0 / c + lag(th00) - tRef; val g00 = d / r0
+            val t01 = r1 / c + lag(th01) - tRef + 15e-6; val g01 = d / r1
+            val t10 = r0 / c + lag(th10) - tRef + 15e-6; val g10 = d / r0
+            val t11 = r1 / c + lag(th11) - tRef; val g11 = d / r1
+            fun evalH(al: Double, g: Double, tau: Double, fHz: Double): Pair<Double, Double> {
+                val w = twoPi * fHz; val x = w * inv2w0; val x2 = x * x; val invDd = 1.0 / (1.0 + x2)
+                val hr = (1.0 + al * x2) * invDd; val hi = (al * x - x) * invDd
+                val cs = cos(w * tau); val sn = -sin(w * tau)
+                return Pair(g * (hr * cs - hi * sn), g * (hr * sn + hi * cs))
+            }
+            var sepSum = 0.0; var cnt = 0
+            var fHz = 600.0
+            while (fHz <= 2000.0) {
+                var dLRe = 0.0; var dLIm = 0.0; var dRRe = 0.0; var dRIm = 0.0
+                for (n in 0 until kTaps) {
+                    val ang = -twoPi * fHz * n / sampleRate
+                    val ca = cos(ang); val sa = sin(ang)
+                    val tl = sp.sdTapL(n); val tr = sp.sdTapR(n)
+                    dLRe += tl * ca; dLIm += tl * sa
+                    dRRe += tr * ca; dRIm += tr * sa
+                }
+                val (h00Re, h00Im) = evalH(al00, g00, t00, fHz)
+                val (h01Re, h01Im) = evalH(al01, g01, t01, fHz)
+                val (h10Re, h10Im) = evalH(al10, g10, t10, fHz)
+                val (h11Re, h11Im) = evalH(al11, g11, t11, fHz)
+                // Pure Left excitation -> side = +0.5 -> oL = 1 + 0.5*dL, oR = -0.5*dR
+                val oLRe = 1.0 + 0.5 * dLRe; val oLIm = 0.5 * dLIm
+                val oRRe = -0.5 * dRRe; val oRIm = -0.5 * dRIm
+                val eLRe = (h00Re * oLRe - h00Im * oLIm) + (h01Re * oRRe - h01Im * oRIm)
+                val eLIm = (h00Re * oLIm + h00Im * oLRe) + (h01Re * oRIm + h01Im * oRRe)
+                val eRRe = (h10Re * oLRe - h10Im * oLIm) + (h11Re * oRRe - h11Im * oRIm)
+                val eRIm = (h10Re * oLIm + h10Im * oLRe) + (h11Re * oRIm + h11Im * oRRe)
+                sepSum += 20.0 * log10((hypot(eLRe, eLIm) + 1e-12) / (hypot(eRRe, eRIm) + 1e-12))
+                cnt++
+                fHz += 50.0
+            }
+            return sepSum / cnt
+        }
+
+        val sepStatic = evalOffAxisSepDb(spStatic)
+        val sepLive = evalOffAxisSepDb(spLive)
+        assertTrue(
+            "Live head-tracked off-axis separation must stay high and exceed static (live=$sepLive dB vs static=$sepStatic dB)",
+            sepLive > 6.5 && sepLive > sepStatic + 0.08,
+        )
+    }
+
+    @Test
+    fun limiterRoomPhaseFirAndCoilThermalGuardPreserveCleanAudioAndBypass() {
+        // 1. Exact 0.00e+0 bypass when roomPhaseFir is empty or on headphones
+        val limRef = Limiter().apply { prepare(sampleRate) }
+        val limHp = Limiter().apply { prepare(sampleRate) }
+        val unitFir = List(64) { if (it == 16) 1.0f else 0.0f }
+        limHp.configureRoomPhaseFir(unitFir, unitFir)
+
+        val fRef = DspFrame().apply {
+            sampleRateHz = sampleRate
+            calMode = AuraCalMode.NEXT
+            isNextOrCustom = true
+            isExternalEffective = true
+            roomEqMixSm = 1.0
+            wetSmooth = 1.0
+            lookOutGainLinSm = 1.0
+            abGainLinSm = 1.0
+        }
+        val fHp = DspFrame().apply {
+            sampleRateHz = sampleRate
+            calMode = AuraCalMode.NEXT
+            isNextOrCustom = true
+            isExternalEffective = true
+            roomEqMixSm = 1.0
+            wetSmooth = 1.0
+            lookOutGainLinSm = 1.0
+            abGainLinSm = 1.0
+        }
+        var maxHpDiff = 0.0
+        for (n in 0 until 2048) {
+            val s = 0.25 * sin(2.0 * PI * 1000.0 * n / sampleRate)
+            fRef.midOut = 0.0; fRef.sideBase = s; fRef.rawL = s; fRef.rawR = -s
+            fHp.midOut = 0.0; fHp.sideBase = s; fHp.rawL = s; fHp.rawR = -s
+            limRef.process(fRef)
+            limHp.process(fHp)
+            maxHpDiff = maxOf(
+                maxHpDiff,
+                abs(fRef.outL.toDouble() - fHp.outL.toDouble()),
+                abs(fRef.outR.toDouble() - fHp.outR.toDouble()),
+            )
+        }
+        assertEquals("Headphones must strictly bypass 64-tap room phase FIR (0.00e+0)", 0.0, maxHpDiff, 0.0)
+
+        // 2. Active unit-impulse 64-tap FIR on speakers matches bypass RMS within 0.05 dB on 1 kHz sine
+        val limBase = Limiter().apply { prepare(sampleRate) }
+        val limFir = Limiter().apply { prepare(sampleRate) }
+        limFir.configureRoomPhaseFir(unitFir, unitFir)
+        val fBase = DspFrame().apply {
+            sampleRateHz = sampleRate
+            calMode = AuraCalMode.NEXT
+            isNextOrCustom = true
+            isExternalEffective = false
+            roomEqMixSm = 1.0
+            wetSmooth = 1.0
+            lookOutGainLinSm = 1.0
+            abGainLinSm = 1.0
+        }
+        val fFir = DspFrame().apply {
+            sampleRateHz = sampleRate
+            calMode = AuraCalMode.NEXT
+            isNextOrCustom = true
+            isExternalEffective = false
+            roomEqMixSm = 1.0
+            wetSmooth = 1.0
+            lookOutGainLinSm = 1.0
+            abGainLinSm = 1.0
+        }
+        var baseSq = 0.0
+        var firSq = 0.0
+        for (n in 0 until 4096) {
+            val s = 0.20 * sin(2.0 * PI * 1000.0 * n / sampleRate)
+            fBase.midOut = s; fBase.rawL = s; fBase.rawR = s
+            fFir.midOut = s; fFir.rawL = s; fFir.rawR = s
+            limBase.process(fBase)
+            limFir.process(fFir)
+            if (n >= 512) {
+                baseSq += fBase.outL.toDouble() * fBase.outL.toDouble()
+                firSq += fFir.outL.toDouble() * fFir.outL.toDouble()
+            }
+        }
+        val gainDb = 10.0 * log10((firSq + 1e-18) / (baseSq + 1e-18))
+        assertTrue("Unit-impulse 64-tap phase FIR must preserve unity gain (got $gainDb dB)", abs(gainDb) < 0.05)
+
+        // 3. Voice-coil thermal integrator stays dormant on normal 82 Hz sub-bass, engages gently on sustained 48 Hz overload
+        fun runCoilTemp(freqHz: Double, amp: Double, seconds: Double): Double {
+            val lim = Limiter().apply {
+                prepare(sampleRate)
+                configureDeviceProfile(DeviceProfileSpec.TAB_S8_ULTRA)
+            }
+            val fr = DspFrame().apply {
+                sampleRateHz = sampleRate
+                calMode = AuraCalMode.NEXT
+                isNextOrCustom = true
+                isExternalEffective = false
+                deviceProfile = DeviceProfileSpec.TAB_S8_ULTRA
+                deviceEqMixSm = 1.0
+                smartAmpVolDrive = 1.0
+                wetSmooth = 1.0
+                lookOutGainLinSm = 1.0
+                abGainLinSm = 1.0
+            }
+            val total = (sampleRate * seconds).toInt()
+            for (n in 0 until total) {
+                val s = amp * sin(2.0 * PI * freqHz * n / sampleRate)
+                fr.midOut = s; fr.rawL = s; fr.rawR = s
+                lim.process(fr)
+            }
+            return lim.lastS8uCoilTemp
+        }
+        val tempNormal = runCoilTemp(freqHz = 82.0, amp = 0.14, seconds = 1.5)
+        val tempOverload = runCoilTemp(freqHz = 62.0, amp = 0.78, seconds = 7.0)
+        assertTrue("Normal 82 Hz music must keep voice-coil temp below 0.045 threshold (got $tempNormal)", tempNormal < 0.045)
+        assertTrue("Sustained 62 Hz high-power overload must engage coil thermal guard (>0.045, got $tempOverload)", tempOverload > 0.045)
+    }
 }
 

@@ -412,6 +412,7 @@ class AuraBridge(
     private val onReportEvent: (kind: String, detail: String) -> Unit,
     private val onStreamFound: (url: String, pageUrl: String) -> Unit,
     private val livePoseProvider: () -> com.example.data.LiveHeadPose = { com.example.data.LiveHeadPose() },
+    private val detectedAutoSurfaceProvider: () -> com.example.data.AuraSurfaceMode = { com.example.data.AuraSurfaceMode.NEUTRAL },
 ) {
     private val unlockedMediaHosts = ConcurrentHashMap.newKeySet<String>()
     private val lockedMediaHosts = ConcurrentHashMap.newKeySet<String>()
@@ -420,6 +421,7 @@ class AuraBridge(
         val settings: AuraSettings,
         val device: DeviceAudioSnapshot,
         val livePose: com.example.data.LiveHeadPose,
+        val detectedAutoSurface: com.example.data.AuraSurfaceMode,
         val pause: Int,
         val blocked: Boolean,
         val json: String,
@@ -449,6 +451,7 @@ class AuraBridge(
         val s = settingsProvider()
         val device = deviceProbe.currentSnapshot()
         val livePose = livePoseProvider()
+        val detectedAutoSurface = detectedAutoSurfaceProvider()
         val pause = pauseCounterProvider()
         val blocked = normalizedHost.isNotEmpty() && s.blockedHosts.contains(normalizedHost)
 
@@ -457,6 +460,7 @@ class AuraBridge(
             prev.settings === s &&
             prev.device == device &&
             prev.livePose == livePose &&
+            prev.detectedAutoSurface == detectedAutoSurface &&
             prev.pause == pause &&
             prev.blocked == blocked
         ) {
@@ -528,7 +532,20 @@ class AuraBridge(
             })
             put("roomLrGainDb", s.roomLrGainTrimDb.coerceIn(-2.0f, 2.0f).toDouble())
             put("roomLrDelayUs", s.roomLrDelayMicros.coerceIn(-1500f, 1500f).toDouble())
-            put("surfaceMode", s.surfaceMode.wireValue)
+            val safePhaseL = com.example.data.AuraSettings.sanitizeRoomPhaseFir(s.roomPhaseFirLeft)
+            val safePhaseR = com.example.data.AuraSettings.sanitizeRoomPhaseFir(s.roomPhaseFirRight)
+            put("roomPhaseFirL", org.json.JSONArray().apply {
+                safePhaseL.forEach { put(it.toDouble()) }
+            })
+            put("roomPhaseFirR", org.json.JSONArray().apply {
+                safePhaseR.forEach { put(it.toDouble()) }
+            })
+            val effSurface = if (s.surfaceMode == com.example.data.AuraSurfaceMode.AUTO) {
+                detectedAutoSurface
+            } else {
+                s.surfaceMode
+            }
+            put("surfaceMode", effSurface.wireValue)
             put("sysDspCompat", s.systemDspCompat)
             put("systemDspConflict", device.systemDspConflict)
             put("systemDspLabel", device.systemDspLabel)
@@ -556,7 +573,7 @@ class AuraBridge(
             put("pause", pause)
         }.toString()
 
-        cachedPayload = CachedPayload(s, device, livePose, pause, blocked, json)
+        cachedPayload = CachedPayload(s, device, livePose, detectedAutoSurface, pause, blocked, json)
         return json
     }
 

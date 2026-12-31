@@ -271,6 +271,8 @@
     <string name="surface_mode_subtitle">Compense les réflexions de surface (haut-parleurs Aura Next)</string>
     <string name="surface_mode_headphones">Auto-bypass sur casque / Bluetooth</string>
     <string name="surface_mode_neutral">Neutre</string>
+    <string name="surface_mode_auto">Auto (IMU)</string>
+    <string name="surface_mode_auto_detected">Auto IMU · %1$s</string>
     <string name="surface_mode_table">Table</string>
     <string name="surface_mode_bed_sofa">Lit / Canapé</string>
     <string name="surface_mode_handheld">En main</string>

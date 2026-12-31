@@ -438,4 +438,180 @@ class AutoCalibrationMathTest {
         assertEquals(0.0f, pReturned.xMeters, 0.01f)
         assertEquals(0.55f, pReturned.distMeters, 0.01f)
     }
+
+    @Test
+    fun farinaThdExtractorDetectsHarmonicDistortionOverLinearBaseline() {
+        val chirp = AcousticRoomCalibrator.generateLogChirp()
+        val pad = 512
+        val tail = 4096
+        val linRec = FloatArray(pad + chirp.size + tail)
+        val distRec = FloatArray(pad + chirp.size + tail)
+        for (i in chirp.indices) {
+            val x = chirp[i] * 0.75f
+            linRec[pad + i] = x
+            // At peak A=0.42*0.75=0.315: H2/H1 = 0.5*0.26*0.315 = 4.10%, H3/H1 = 0.25*0.18*0.315^2 = 0.45% -> true THD ~ 4.12%
+            distRec[pad + i] = x + 0.26f * x * x + 0.18f * x * x * x
+        }
+
+        val fullLin = AcousticRoomCalibrator.crossCorrelateFftFull(linRec, chirp)
+        val fullDist = AcousticRoomCalibrator.crossCorrelateFftFull(distRec, chirp)
+        var peakLin = pad
+        var bestLin = 0.0
+        for (i in 0 until linRec.size) {
+            val a = abs(fullLin[i].toDouble())
+            if (a > bestLin) {
+                bestLin = a
+                peakLin = i
+            }
+        }
+        var peakDist = pad
+        var bestDist = 0.0
+        for (i in 0 until distRec.size) {
+            val a = abs(fullDist[i].toDouble())
+            if (a > bestDist) {
+                bestDist = a
+                peakDist = i
+            }
+        }
+
+        val thdLin = AcousticRoomCalibrator.extractFarinaThdPct(
+            fullCorr = fullLin,
+            peakIdx = peakLin,
+            chirpSamples = chirp.size,
+            sampleRate = AcousticRoomCalibrator.SAMPLE_RATE,
+        )
+        val thdDist = AcousticRoomCalibrator.extractFarinaThdPct(
+            fullCorr = fullDist,
+            peakIdx = peakDist,
+            chirpSamples = chirp.size,
+            sampleRate = AcousticRoomCalibrator.SAMPLE_RATE,
+        )
+
+        assertTrue("Linear chirp recording must yield near-zero Farina THD (got $thdLin%)", thdLin < 0.3f)
+        assertTrue(
+            "Nonlinear chirp (~4.12% true H2+H3 THD) must measure accurately within [3.2%, 5.2%] (got dist=$thdDist% vs lin=$thdLin%)",
+            thdDist in 3.2f..5.2f,
+        )
+    }
+
+    @Test
+    fun mixedPhaseFirExtractorBypassesFlatDiracAndLinearizesAllPassPhase() {
+        val sr = AcousticRoomCalibrator.SAMPLE_RATE
+
+        // 1. Flat Dirac impulse -> must return emptyList() for exact 0-cost bypass
+        val diracIr = FloatArray(1024)
+        diracIr[256] = 1.0f
+        val flatTaps = AcousticRoomCalibrator.extractRoomPhaseFir64(
+            ir = diracIr,
+            peakIdx = 256,
+            sampleRate = sr,
+            maxBandHz = 6200.0,
+        )
+        assertTrue("Flat Dirac IR must bypass mixed-phase FIR (got ${flatTaps.size} taps)", flatTaps.isEmpty())
+
+        // 2. Pure all-pass dispersed IR (2 cascaded 1st-order all-pass stages -> strong excess phase, unity magnitude)
+        val dispIr = FloatArray(1024)
+        var ap1x = 0.0
+        var ap1y = 0.0
+        var ap2x = 0.0
+        var ap2y = 0.0
+        val a1 = 0.78
+        val a2 = 0.68
+        for (n in dispIr.indices) {
+            val x0 = if (n == 256) 1.0 else 0.0
+            val y1 = -a1 * x0 + ap1x + a1 * ap1y
+            ap1x = x0; ap1y = y1
+            val y2 = -a2 * y1 + ap2x + a2 * ap2y
+            ap2x = y1; ap2y = y2
+            dispIr[n] = y2.toFloat()
+        }
+        var peakIdx = 256
+        var best = 0.0
+        for (i in dispIr.indices) {
+            val a = abs(dispIr[i].toDouble())
+            if (a > best) {
+                best = a
+                peakIdx = i
+            }
+        }
+        val taps = AcousticRoomCalibrator.extractRoomPhaseFir64(
+            ir = dispIr,
+            peakIdx = peakIdx,
+            sampleRate = sr,
+            maxBandHz = 6200.0,
+        )
+        assertEquals("Dispersed IR must produce 64-tap mixed-phase FIR", AcousticRoomCalibrator.ROOM_PHASE_FIR_TAPS, taps.size)
+        assertTrue("All FIR taps must be finite", taps.all { it.isFinite() })
+
+        // Verify unit L2 energy normalization
+        var eSum = 0.0
+        for (t in taps) eSum += t.toDouble() * t.toDouble()
+        assertEquals("64-tap phase FIR must be L2-normalized to unity", 1.0, kotlin.math.sqrt(eSum), 0.02)
+
+        // Convolve dispersed IR with the extracted 64-tap phase FIR -> impulse peak must sharpen
+        val conv = DoubleArray(dispIr.size + taps.size)
+        for (n in dispIr.indices) {
+            val x = dispIr[n].toDouble()
+            if (abs(x) < 1e-9) continue
+            for (k in taps.indices) conv[n + k] += x * taps[k]
+        }
+        val origPeak = dispIr.maxOf { abs(it.toDouble()) }
+        val convPeak = conv.maxOf { abs(it) }
+        assertTrue(
+            "Mixed-phase FIR must sharpen dispersed impulse peak (convPeak=$convPeak vs origPeak=$origPeak)",
+            convPeak > origPeak * 1.10,
+        )
+
+        // Check pure all-pass magnitude flatness in passband (600 Hz, 1.45 kHz, 2.65 kHz)
+        for (fHz in listOf(600.0, 1450.0, 2650.0)) {
+            var re = 0.0
+            var im = 0.0
+            for (k in taps.indices) {
+                val ang = -2.0 * kotlin.math.PI * fHz * k / sr
+                re += taps[k] * kotlin.math.cos(ang)
+                im += taps[k] * kotlin.math.sin(ang)
+            }
+            val magDb = 20.0 * kotlin.math.log10(kotlin.math.hypot(re, im) + 1e-12)
+            assertTrue(
+                "Phase FIR magnitude at ${fHz} Hz must stay near 0 dB (got $magDb dB)",
+                abs(magDb) <= 1.2,
+            )
+        }
+    }
+
+    @Test
+    fun surfacePlacementClassifierDetectsTableBedHandheldAndEnforcesHysteresis() {
+        val clf = SurfacePlacementDetector.Classifier(holdMs = 2500L)
+        var t = 0L
+
+        // 1. Flat & stationary on table for 3 s -> commits TABLE
+        var mode = com.example.data.AuraSurfaceMode.NEUTRAL
+        repeat(60) {
+            t += 50L
+            mode = clf.classifySample(0.08f, -0.05f, 9.80f, t)
+        }
+        assertEquals("Flat stationary tablet must classify as TABLE", com.example.data.AuraSurfaceMode.TABLE, mode)
+
+        // 2. Brief 1.2 s tilt glitch (< 2.5 s hysteresis) must NOT switch away from TABLE
+        repeat(24) {
+            t += 50L
+            mode = clf.classifySample(0.0f, 5.8f, 7.9f, t)
+        }
+        assertEquals("Brief <2.5 s tilt must NOT leave TABLE due to hysteresis", com.example.data.AuraSurfaceMode.TABLE, mode)
+
+        // 3. Sustained 3.5 s tilted stationary posture (~36 deg) -> commits BED_SOFA
+        repeat(70) {
+            t += 50L
+            mode = clf.classifySample(0.0f, 5.75f, 7.94f, t)
+        }
+        assertEquals("Sustained tilted stationary posture must classify as BED_SOFA", com.example.data.AuraSurfaceMode.BED_SOFA, mode)
+
+        // 4. Sustained 3.5 s tilted posture with natural hand micro-tremor -> commits HANDHELD
+        repeat(70) { idx ->
+            t += 50L
+            val jitter = if (idx % 2 == 0) 0.28f else -0.28f
+            mode = clf.classifySample(0.15f + jitter, 6.20f, 7.55f + jitter * 0.6f, t)
+        }
+        assertEquals("Sustained tilted posture with micro-tremor must classify as HANDHELD", com.example.data.AuraSurfaceMode.HANDHELD, mode)
+    }
 }

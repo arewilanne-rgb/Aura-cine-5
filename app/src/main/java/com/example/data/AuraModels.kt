@@ -106,7 +106,8 @@ enum class AuraSurfaceMode(val wireValue: String) {
     NEUTRAL("neutral"),
     TABLE("table"),
     BED_SOFA("bed_sofa"),
-    HANDHELD("handheld");
+    HANDHELD("handheld"),
+    AUTO("auto");
 
     companion object {
         fun fromWire(value: String?): AuraSurfaceMode =
@@ -170,6 +171,8 @@ data class AuraSettings(
     val roomEqBandsRightDb: List<Float>? = null, // Independent Right Room EQ (null => fallback to roomEqBandsDb)
     val roomLrGainTrimDb: Float = 0f, // Attenuation-only L/R acoustic balance trim (-2.0..+2.0 dB)
     val roomLrDelayMicros: Float = 0f, // L/R acoustic micro-delay alignment (-1500..+1500 us)
+    val roomPhaseFirLeft: List<Float> = emptyList(), // 64-tap mixed-phase excess-phase inverse FIR (empty = 0.00e+0 bypass)
+    val roomPhaseFirRight: List<Float> = emptyList(), // 64-tap mixed-phase excess-phase inverse FIR (empty = 0.00e+0 bypass)
     val roomEqEnabled: Boolean = false,
     val surfaceMode: AuraSurfaceMode = AuraSurfaceMode.NEUTRAL, // Physical placement boundary EQ (NEUTRAL = 0.00e+0 bypass)
     val systemDspCompat: Boolean = false,
@@ -185,6 +188,19 @@ data class AuraSettings(
         val ROOM_EQ_FREQS_HZ: IntArray = intArrayOf(140, 320, 750, 1800, 4200)
         val ROOM_EQ_FREQS_HZ_9: IntArray = intArrayOf(125, 220, 400, 720, 1300, 2300, 4000, 6800, 10500)
         val DEFAULT_ROOM_EQ_BANDS: List<Float> = List(9) { 0f }
+        const val ROOM_PHASE_FIR_TAPS: Int = 64
+
+        fun sanitizeRoomPhaseFir(raw: List<Float>?): List<Float> {
+            if (raw == null || raw.size != ROOM_PHASE_FIR_TAPS) return emptyList()
+            var energy = 0.0
+            for (v in raw) {
+                if (!v.isFinite() || kotlin.math.abs(v) > 2.0f) return emptyList()
+                energy += v.toDouble() * v.toDouble()
+            }
+            if (!energy.isFinite() || energy < 0.25 || energy > 4.0) return emptyList()
+            val invNorm = (1.0 / kotlin.math.sqrt(energy)).toFloat()
+            return List(ROOM_PHASE_FIR_TAPS) { idx -> raw[idx] * invNorm }
+        }
 
         fun sanitizeRoomEqBands(raw: List<Float>?): List<Float> {
             if (raw == null) return DEFAULT_ROOM_EQ_BANDS
@@ -276,8 +292,16 @@ data class AuraUiState(
     val blockedRedirect: BlockedRedirect? = null,
     val pauseCounter: Int = 0,
     val liveHeadPose: LiveHeadPose = LiveHeadPose(),
+    val detectedAutoSurface: AuraSurfaceMode = AuraSurfaceMode.NEUTRAL,
     val isCalibrationRunning: Boolean = false,
 ) {
+    val effectiveSurfaceMode: AuraSurfaceMode
+        get() = if (settings.surfaceMode == AuraSurfaceMode.AUTO) {
+            if (detectedAutoSurface == AuraSurfaceMode.AUTO) AuraSurfaceMode.NEUTRAL else detectedAutoSurface
+        } else {
+            settings.surfaceMode
+        }
+
     val isOfflineLocalPlayer: Boolean
         get() = activeLocalVideo != null || currentHost.equals("aura.local", ignoreCase = true)
 

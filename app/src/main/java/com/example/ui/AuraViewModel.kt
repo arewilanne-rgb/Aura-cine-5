@@ -18,6 +18,7 @@ import com.example.data.AuraSceneRespiration
 import com.example.data.AuraSettings
 import com.example.data.AuraSoundLook
 import com.example.data.AuraSpaceMode
+import com.example.data.AuraSurfaceMode
 import com.example.data.AuraUiState
 import com.example.data.BlockedRedirect
 import com.example.data.DetectedStream
@@ -25,6 +26,7 @@ import com.example.data.HomeTab
 import com.example.data.LiveHeadPose
 import com.example.data.LocalVideoItem
 import com.example.data.SiteFavorite
+import com.example.player.SurfacePlacementDetector
 import com.example.player.dsp.TelemetryCsvLogger
 import com.example.player.dsp.TelemetrySnapshot
 import kotlinx.coroutines.Job
@@ -47,6 +49,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val deviceProbe = DeviceAudioProbe(application)
     val localMediaServer = AuraLocalMediaServer(application)
     val telemetryCsvLogger = TelemetryCsvLogger()
+    private val surfacePlacementDetector = SurfacePlacementDetector(application)
 
     private val _uiState = MutableStateFlow(AuraUiState())
     val uiState: StateFlow<AuraUiState> = _uiState.asStateFlow()
@@ -69,6 +72,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     lastActiveCalMode = saved.calMode
                 }
                 _uiState.update { it.copy(settings = saved) }
+                syncSurfacePlacementDetector(saved.surfaceMode, _uiState.value.telemetry.isExternalOutput)
             }
         }
         viewModelScope.launch {
@@ -101,11 +105,28 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         deviceProbe.stopObserving()
+        surfacePlacementDetector.stop()
+    }
+
+    private fun syncSurfacePlacementDetector(mode: AuraSurfaceMode, isExternalOutput: Boolean) {
+        if (mode == AuraSurfaceMode.AUTO && !isExternalOutput) {
+            surfacePlacementDetector.start { detected ->
+                _uiState.update { st ->
+                    if (st.detectedAutoSurface == detected) st else st.copy(detectedAutoSurface = detected)
+                }
+            }
+        } else {
+            surfacePlacementDetector.stop()
+            _uiState.update { st ->
+                if (st.detectedAutoSurface == AuraSurfaceMode.NEUTRAL) st else st.copy(detectedAutoSurface = AuraSurfaceMode.NEUTRAL)
+            }
+        }
     }
 
     fun currentSettings(): AuraSettings = _uiState.value.settings
     fun currentPauseCounter(): Int = _uiState.value.pauseCounter
     fun currentLiveHeadPose(): LiveHeadPose = _uiState.value.liveHeadPose
+    fun currentDetectedAutoSurface(): AuraSurfaceMode = _uiState.value.detectedAutoSurface
     fun allowedSessionBaseDomains(): Set<String> = allowedSessionBaseDomains.toSet()
 
     fun updateLiveHeadPose(pose: LiveHeadPose) {
@@ -155,6 +176,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+        syncSurfacePlacementDetector(_uiState.value.settings.surfaceMode, snapshot.isExternalOutput)
     }
 
     fun normalizeUserInputToUrl(rawInput: String): String {
@@ -836,6 +858,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         roomEqBandsRightDb: List<Float>? = null,
         roomLrGainTrimDb: Float? = null,
         roomLrDelayMicros: Float? = null,
+        roomPhaseFirLeft: List<Float>? = null,
+        roomPhaseFirRight: List<Float>? = null,
     ) {
         val current = _uiState.value.settings
         val updated = current.copy(
@@ -858,6 +882,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             },
             roomLrGainTrimDb = roomLrGainTrimDb?.coerceIn(-2.0f, 2.0f) ?: current.roomLrGainTrimDb,
             roomLrDelayMicros = roomLrDelayMicros?.coerceIn(-1500f, 1500f) ?: current.roomLrDelayMicros,
+            roomPhaseFirLeft = roomPhaseFirLeft?.let { AuraSettings.sanitizeRoomPhaseFir(it) } ?: current.roomPhaseFirLeft,
+            roomPhaseFirRight = roomPhaseFirRight?.let { AuraSettings.sanitizeRoomPhaseFir(it) } ?: current.roomPhaseFirRight,
             roomEqEnabled = roomEqEnabled ?: current.roomEqEnabled,
         )
         _uiState.update { it.copy(settings = updated) }
@@ -865,7 +891,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.save(updated) }
     }
     fun toggleRoomEq(enabled: Boolean) = updateSettings { it.copy(roomEqEnabled = enabled) }
-    fun setSurfaceMode(mode: com.example.data.AuraSurfaceMode) = updateSettings { it.copy(surfaceMode = mode) }
+    fun setSurfaceMode(mode: AuraSurfaceMode) {
+        updateSettings { it.copy(surfaceMode = mode) }
+        syncSurfacePlacementDetector(mode, _uiState.value.telemetry.isExternalOutput)
+    }
     fun setRoomLrGainTrimDb(db: Float) = updateSettings { it.copy(roomLrGainTrimDb = db.coerceIn(-2.0f, 2.0f)) }
     fun setRoomLrDelayMicros(us: Float) = updateSettings { it.copy(roomLrDelayMicros = us.coerceIn(-1500f, 1500f)) }
     fun setSystemDspCompat(enabled: Boolean) = updateSettings { it.copy(systemDspCompat = enabled) }

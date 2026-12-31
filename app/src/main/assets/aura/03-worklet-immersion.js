@@ -125,7 +125,7 @@ this.shareLo=1;this.shareHi=1;this.shareMinHi=1;this.aShareAtk=pS(.0004);this.aS
 this.sfConf=0;this.sfActiveSec=0;this.sfLufsSlow=-18;this.sfLufsMin=-18;this.sfLufsMax=-18;this.sfCrestSlow=11;this.sfPeakSlow=0;this.sfWidthSlow=.28;this.sfWidthObs=0;this.sfVocBrightSlow=.32;this.sfVocMaskSlow=.5;this.sfVocObs=0;this.sfNsVocSlow=0;this.sfHarshSlow=.08;
 this.sfMacroGainDb=0;this.sfVoiceLift=0;this.sfVoiceDark=0;this.sfHarshAssist=0;this.sfWidthBoost=0;this.sfDynLift=0;this.sfResetRem=0;this.sfTrimLin=1;
 this.neuralBassDepth=1.0;this.neuralVoiceRemix=1.0;this.neuralBypass=false;
-if(this.port){this.port.onmessage=e=>{const d=e.data;if(!d)return;if(d.dispose)this.disposed=true;if(d.neuralBypass!==undefined){this.neuralBypass=!!d.neuralBypass;if(this.neuralBypass)this._resetNeuralStem4();}if(isFinite(+d.neuralBassDepth))this.neuralBassDepth=Math.max(0,Math.min(1.5,+d.neuralBassDepth));if(isFinite(+d.neuralVoiceRemix))this.neuralVoiceRemix=Math.max(0,Math.min(1.5,+d.neuralVoiceRemix));if(d.streamAdapt!==undefined){const prevSa=this.useStreamAdapt;this.useStreamAdapt=!!d.streamAdapt;if(!this.useStreamAdapt&&prevSa&&!this.heritage)this._resetStreamProfiler(true);}if(d.streamReset)this._resetStreamProfiler(false);if(d.refBypass!==undefined)this.refBypass=!!d.refBypass;if(d.strictRef!==undefined)this.strictRef=!!d.strictRef;if(isFinite(+d.dist))this.tDist=Math.max(.30,Math.min(1.10,+d.dist));if(isFinite(+d.spkHalf))this.tSpkHalf=+d.spkHalf>.05?Math.max(.065,Math.min(.22,+d.spkHalf)):0;if(isFinite(+d.impactAttackMs)){this.userCustomImpactAtk=true;this.impactAttackMs=Math.max(3,Math.min(10,+d.impactAttackMs));this.effImpactAtkMs=this.impactAttackMs;this.tdDecA=Math.exp(-1/((.0055*this.impactAttackMs)*this.fs));}if(isFinite(+d.impactBodyMs)){this.userCustomImpactBody=true;this.impactBodyMs=Math.max(40,Math.min(120,+d.impactBodyMs));this.effImpactBodyMs=this.impactBodyMs;this.bDec=Math.exp(-1/((this.impactBodyMs*.00072)*this.fs));}if(isFinite(+d.poseX))this.tPoseX=Math.max(-.28,Math.min(.28,+d.poseX));if(d.pose&&typeof d.pose==="object"){if(isFinite(+d.pose.d))this.tDist=Math.max(.30,Math.min(1.10,+d.pose.d));if(isFinite(+d.pose.x))this.tPoseX=Math.max(-.28,Math.min(.28,+d.pose.x));}if(isFinite(+d.xtcCalUs))this.xtcCalOffsetUs=Math.max(-60,Math.min(60,+d.xtcCalUs));if(d.dialoguePriority!==undefined)this.dialoguePriority=!!d.dialoguePriority;if(isFinite(+d.hrtfProfile))this.hrtfProfile=Math.max(0,Math.min(2,Math.round(+d.hrtfProfile)));if(isFinite(+d.cpuQualityTier))this.cpuQualityTier=Math.max(0,Math.min(2,Math.round(+d.cpuQualityTier)));if(d.dolbyAssist!==undefined)this.dolbyAssist=d.dolbyAssist?1:0;if(d.hudOpen!==undefined)this.hudOpen=!!d.hudOpen;if(d.s8uCal!==undefined)this.s8uCalEnabled=!!d.s8uCal;if(d.voiceNaturalSpk!==undefined)this.voiceNaturalSpk=!!d.voiceNaturalSpk;if(d.roomEqOn!==undefined)this.roomEqEnabled=!!d.roomEqOn;if(d.roomEq!==undefined||d.roomEqL!==undefined||d.roomEqR!==undefined||d.roomLrGainDb!==undefined||d.roomLrDelayUs!==undefined){const bL=(Array.isArray(d.roomEqL)&&(d.roomEqL.length===5||d.roomEqL.length===9))?d.roomEqL:((Array.isArray(d.roomEq)&&(d.roomEq.length===5||d.roomEq.length===9))?d.roomEq:null);const bR=(Array.isArray(d.roomEqR)&&(d.roomEqR.length===5||d.roomEqR.length===9))?d.roomEqR:bL;this.setRoomEq(bL,bR,d.roomLrGainDb,d.roomLrDelayUs);}if(typeof d.surfaceMode==="string")this._setSurfaceMode(d.surfaceMode);if(d.sysDspCompat!==undefined)this.sysDspCompat=!!d.sysDspCompat;if(isFinite(+d.respiration))this.respirationMode=Math.max(0,Math.min(2,Math.round(+d.respiration)));if(d.nightMode!==undefined)this.nightMode=!!d.nightMode;if(d.landscape!==undefined)this.isLandscape=!!d.landscape;if(d.abMatch!==undefined)this.abMatch=d.abMatch?1:0;if(d.abLock!==undefined){const wantLk=!!d.abLock;if(wantLk&&!this.abLock)this.abLockedDb=this.abGainDb;this.abLock=wantLk;}if(isFinite(+d.abExtDb))this.abExtDb=Math.max(-4,Math.min(6,+d.abExtDb));if(d.cal){const c=d.cal,prevM=this.calMode;if(c.mode==="ref"){this.refBypass=true;}else{if(d.refBypass===undefined)this.refBypass=false;if(c.mode==="v66"||c.mode===0)this.calMode=0;else if(c.mode==="current"||c.mode===1)this.calMode=1;else if(c.mode==="custom"||c.mode===2)this.calMode=2;else this.calMode=3;}this.prof=TraverseeImmersionWorklet.PROFILES[this.calMode&3];if(this.calMode!==prevM){this.abSettleBlk=Math.max(4,Math.round(.14*this.fs/128));if(this.calMode<2){this._resetStreamProfiler(true);if(this.accAmb){this.accAmb.fill(0);this.accBass.fill(0);}}}if(isFinite(+c.voiceBody))this.tCalVoice=Math.max(.5,Math.min(1.8,+c.voiceBody));if(isFinite(+c.sighDetail))this.tCalSigh=Math.max(.4,Math.min(1.8,+c.sighDetail));if(isFinite(+c.planeSep))this.tCalPlane=Math.max(.5,Math.min(1.8,+c.planeSep));if(isFinite(+c.ambClarity))this.tCalAmb=Math.max(.5,Math.min(1.8,+c.ambClarity));if(isFinite(+c.subImpact))this.tCalSub=Math.max(.5,Math.min(1.8,+c.subImpact));if(isFinite(+c.impactAttack))this.tCalImpAtk=Math.max(.5,Math.min(1.8,+c.impactAttack));if(isFinite(+c.impactBody))this.tCalImpBody=Math.max(.5,Math.min(1.8,+c.impactBody));if(c.dialoguePriority!==undefined)this.dialoguePriority=!!c.dialoguePriority;if(isFinite(+c.hrtfProfile))this.hrtfProfile=Math.max(0,Math.min(2,Math.round(+c.hrtfProfile)));if(isFinite(+c.neuralBassDepth))this.neuralBassDepth=Math.max(0,Math.min(1.5,+c.neuralBassDepth));if(isFinite(+c.neuralVoiceRemix))this.neuralVoiceRemix=Math.max(0,Math.min(1.5,+c.neuralVoiceRemix));}};}
+if(this.port){this.port.onmessage=e=>{const d=e.data;if(!d)return;if(d.dispose)this.disposed=true;if(d.neuralBypass!==undefined){this.neuralBypass=!!d.neuralBypass;if(this.neuralBypass)this._resetNeuralStem4();}if(isFinite(+d.neuralBassDepth))this.neuralBassDepth=Math.max(0,Math.min(1.5,+d.neuralBassDepth));if(isFinite(+d.neuralVoiceRemix))this.neuralVoiceRemix=Math.max(0,Math.min(1.5,+d.neuralVoiceRemix));if(d.streamAdapt!==undefined){const prevSa=this.useStreamAdapt;this.useStreamAdapt=!!d.streamAdapt;if(!this.useStreamAdapt&&prevSa&&!this.heritage)this._resetStreamProfiler(true);}if(d.streamReset)this._resetStreamProfiler(false);if(d.refBypass!==undefined)this.refBypass=!!d.refBypass;if(d.strictRef!==undefined)this.strictRef=!!d.strictRef;if(isFinite(+d.dist))this.tDist=Math.max(.30,Math.min(1.10,+d.dist));if(isFinite(+d.spkHalf))this.tSpkHalf=+d.spkHalf>.05?Math.max(.065,Math.min(.22,+d.spkHalf)):0;if(isFinite(+d.impactAttackMs)){this.userCustomImpactAtk=true;this.impactAttackMs=Math.max(3,Math.min(10,+d.impactAttackMs));this.effImpactAtkMs=this.impactAttackMs;this.tdDecA=Math.exp(-1/((.0055*this.impactAttackMs)*this.fs));}if(isFinite(+d.impactBodyMs)){this.userCustomImpactBody=true;this.impactBodyMs=Math.max(40,Math.min(120,+d.impactBodyMs));this.effImpactBodyMs=this.impactBodyMs;this.bDec=Math.exp(-1/((this.impactBodyMs*.00072)*this.fs));}if(isFinite(+d.poseX))this.tPoseX=Math.max(-.28,Math.min(.28,+d.poseX));if(d.liveHead!==undefined&&this._xtcSd)this._xtcSd.liveReq=!!d.liveHead;if(d.pose&&typeof d.pose==="object"){if(isFinite(+d.pose.d))this.tDist=Math.max(.30,Math.min(1.10,+d.pose.d));if(isFinite(+d.pose.x))this.tPoseX=Math.max(-.28,Math.min(.28,+d.pose.x));if(d.pose.live!==undefined&&this._xtcSd)this._xtcSd.liveReq=!!d.pose.live;}if(isFinite(+d.xtcCalUs))this.xtcCalOffsetUs=Math.max(-60,Math.min(60,+d.xtcCalUs));if(d.dialoguePriority!==undefined)this.dialoguePriority=!!d.dialoguePriority;if(isFinite(+d.hrtfProfile))this.hrtfProfile=Math.max(0,Math.min(2,Math.round(+d.hrtfProfile)));if(isFinite(+d.cpuQualityTier))this.cpuQualityTier=Math.max(0,Math.min(2,Math.round(+d.cpuQualityTier)));if(d.dolbyAssist!==undefined)this.dolbyAssist=d.dolbyAssist?1:0;if(d.hudOpen!==undefined)this.hudOpen=!!d.hudOpen;if(d.s8uCal!==undefined)this.s8uCalEnabled=!!d.s8uCal;if(d.voiceNaturalSpk!==undefined)this.voiceNaturalSpk=!!d.voiceNaturalSpk;if(d.roomEqOn!==undefined)this.roomEqEnabled=!!d.roomEqOn;if(d.roomEq!==undefined||d.roomEqL!==undefined||d.roomEqR!==undefined||d.roomLrGainDb!==undefined||d.roomLrDelayUs!==undefined){const bL=(Array.isArray(d.roomEqL)&&(d.roomEqL.length===5||d.roomEqL.length===9))?d.roomEqL:((Array.isArray(d.roomEq)&&(d.roomEq.length===5||d.roomEq.length===9))?d.roomEq:null);const bR=(Array.isArray(d.roomEqR)&&(d.roomEqR.length===5||d.roomEqR.length===9))?d.roomEqR:bL;this.setRoomEq(bL,bR,d.roomLrGainDb,d.roomLrDelayUs);}if(d.roomPhaseFirL!==undefined||d.roomPhaseFirR!==undefined){this.setRoomPhaseFir(d.roomPhaseFirL,d.roomPhaseFirR);}if(typeof d.surfaceMode==="string")this._setSurfaceMode(d.surfaceMode);if(d.sysDspCompat!==undefined)this.sysDspCompat=!!d.sysDspCompat;if(isFinite(+d.respiration))this.respirationMode=Math.max(0,Math.min(2,Math.round(+d.respiration)));if(d.nightMode!==undefined)this.nightMode=!!d.nightMode;if(d.landscape!==undefined)this.isLandscape=!!d.landscape;if(d.abMatch!==undefined)this.abMatch=d.abMatch?1:0;if(d.abLock!==undefined){const wantLk=!!d.abLock;if(wantLk&&!this.abLock)this.abLockedDb=this.abGainDb;this.abLock=wantLk;}if(isFinite(+d.abExtDb))this.abExtDb=Math.max(-4,Math.min(6,+d.abExtDb));if(d.cal){const c=d.cal,prevM=this.calMode;if(c.mode==="ref"){this.refBypass=true;}else{if(d.refBypass===undefined)this.refBypass=false;if(c.mode==="v66"||c.mode===0)this.calMode=0;else if(c.mode==="current"||c.mode===1)this.calMode=1;else if(c.mode==="custom"||c.mode===2)this.calMode=2;else this.calMode=3;}this.prof=TraverseeImmersionWorklet.PROFILES[this.calMode&3];if(this.calMode!==prevM){this.abSettleBlk=Math.max(4,Math.round(.14*this.fs/128));if(this.calMode<2){this._resetStreamProfiler(true);if(this.accAmb){this.accAmb.fill(0);this.accBass.fill(0);}}}if(isFinite(+c.voiceBody))this.tCalVoice=Math.max(.5,Math.min(1.8,+c.voiceBody));if(isFinite(+c.sighDetail))this.tCalSigh=Math.max(.4,Math.min(1.8,+c.sighDetail));if(isFinite(+c.planeSep))this.tCalPlane=Math.max(.5,Math.min(1.8,+c.planeSep));if(isFinite(+c.ambClarity))this.tCalAmb=Math.max(.5,Math.min(1.8,+c.ambClarity));if(isFinite(+c.subImpact))this.tCalSub=Math.max(.5,Math.min(1.8,+c.subImpact));if(isFinite(+c.impactAttack))this.tCalImpAtk=Math.max(.5,Math.min(1.8,+c.impactAttack));if(isFinite(+c.impactBody))this.tCalImpBody=Math.max(.5,Math.min(1.8,+c.impactBody));if(c.dialoguePriority!==undefined)this.dialoguePriority=!!c.dialoguePriority;if(isFinite(+c.hrtfProfile))this.hrtfProfile=Math.max(0,Math.min(2,Math.round(+c.hrtfProfile)));if(isFinite(+c.neuralBassDepth))this.neuralBassDepth=Math.max(0,Math.min(1.5,+c.neuralBassDepth));if(isFinite(+c.neuralVoiceRemix))this.neuralVoiceRemix=Math.max(0,Math.min(1.5,+c.neuralVoiceRemix));}};}
 this.finalLimitSamples=0;
 // Coefficients K-weighting ITU-R BS.1770-4 (pré-filtre +4 dB @ 1,68 kHz + passe-haut RLB @ 38 Hz, exact @ fs)
 {const K1=Math.tan(Math.PI*1681.974450955533/fs),Vh=1.584864701130855,Vb=Math.pow(Vh,0.4996667741545416),Q1=0.7071752369554196,d1=1+K1/Q1+K1*K1;
@@ -145,7 +145,7 @@ const erLen=fs>96000?8192:fs>50000?4096:2048;
 const mkLr2=(fc,hp)=>{const w=2*Math.PI*Math.min(fc,fs*.44)/fs,cs=Math.cos(w),al=Math.sin(w),a0=1+al,a1=-2*cs/a0,a2=(1-al)/a0;if(hp){const k=-(1+cs)/(2*a0);return new Float64Array([k,-2*k,k,a1,a2]);}const k=(1-cs)/(2*a0);return new Float64Array([k,2*k,k,a1,a2]);};
 const mkLpQ=(fc,q)=>{const w=2*Math.PI*Math.min(fc,fs*.44)/fs,cs=Math.cos(w),al=Math.sin(w)/(2*q),a0=1+al;return new Float64Array([(1-cs)/(2*a0),(1-cs)/a0,(1-cs)/(2*a0),-2*cs/a0,(1-al)/a0]);};
 const mkBpQ=(fc,q)=>{const w=2*Math.PI*Math.min(fc,fs*.44)/fs,cs=Math.cos(w),al=Math.sin(w)/(2*q),a0=1+al;return new Float64Array([al/a0,0,-al/a0,-2*cs/a0,(1-al)/a0]);};
-this._s8u={subLpL:0,subLpR:0,subEnv:0,subLpA:pHz(54),exc2C:mkLpQ(148,.85),exc2S:new Float64Array(2),xDispEnv:0,vbBpC:mkBpQ(155,1.15),vbBpS:new Float64Array(2),loSideLp:0,loSideLpA:pHz(118),breathSm:0,aBrAtk:0,aBrRel:0,actElevSm:0,wBassWide:null,wSideAsw:null,psi:null,erBufL:new Float32Array(erLen),erBufR:new Float32Array(erLen),erMask:erLen-1,erW:0,erDirty:false,resPan:0,erPanSm:0,aErPan:pS(.004),panB0:0,panB1:0,panB2:0,erPan0Sm:0,erPan1Sm:0,erPan2Sm:0,erLp1C:mkLr2(1530,false),erHp1C:mkLr2(1530,true),erLp2C:mkLr2(3800,false),erHp2C:mkLr2(3800,true),erLp1S:new Float64Array(2),erHp1S:new Float64Array(2),erLp2S:new Float64Array(2),erHp2S:new Float64Array(2),cohObj:0,cohObjSm:0,aCohObj:pS(.006),lastFdnIn:0,lastDomeL:0,lastDomeR:0,erCLpL:0,erCLpR:0,erCLpA:pHz(2400),vhApC:mkAp(920),vhApX:0,vhApY:0,dmApCL:mkAp(2100),dmApCR:mkAp(3400),dmApXL:0,dmApYL:0,dmApXR:0,dmApYR:0,shareAmb:1,shareGeo:1,shareMinAmb:1,shareMinGeo:1,s8uFlushed:true,roomEqFlushed:true,rEqCR:new Float64Array(45),rEqAsym:false,rEqAnyEq:false,lrGainL:1,lrGainR:1,lrDelL:0,lrDelR:0,lrDelFracL:0,lrDelFracR:0,lrThXL:0,lrThYL:0,lrThXR:0,lrThYR:0,lrDelBufL:new Float32Array(256),lrDelBufR:new Float32Array(256),lrDelW:0,surfMode:"neutral",surfCnt:0,surfC:new Float64Array(15),surfSL:new Float64Array(12),surfSR:new Float64Array(12),surfFlushed:true,hrir:null};
+this._s8u={subLpL:0,subLpR:0,subEnv:0,subLpA:pHz(54),exc2C:mkLpQ(148,.85),exc2S:new Float64Array(2),xDispEnv:0,coilTemp:0,coilHeatA:pS(6),coilCoolA:pS(14),vbBpC:mkBpQ(155,1.15),vbBpS:new Float64Array(2),loSideLp:0,loSideLpA:pHz(118),breathSm:0,aBrAtk:0,aBrRel:0,actElevSm:0,wBassWide:null,wSideAsw:null,psi:null,erBufL:new Float32Array(erLen),erBufR:new Float32Array(erLen),erMask:erLen-1,erW:0,erDirty:false,resPan:0,erPanSm:0,aErPan:pS(.004),panB0:0,panB1:0,panB2:0,erPan0Sm:0,erPan1Sm:0,erPan2Sm:0,erLp1C:mkLr2(1530,false),erHp1C:mkLr2(1530,true),erLp2C:mkLr2(3800,false),erHp2C:mkLr2(3800,true),erLp1S:new Float64Array(2),erHp1S:new Float64Array(2),erLp2S:new Float64Array(2),erHp2S:new Float64Array(2),cohObj:0,cohObjSm:0,aCohObj:pS(.006),lastFdnIn:0,lastDomeL:0,lastDomeR:0,erCLpL:0,erCLpR:0,erCLpA:pHz(2400),vhApC:mkAp(920),vhApX:0,vhApY:0,dmApCL:mkAp(2100),dmApCR:mkAp(3400),dmApXL:0,dmApYL:0,dmApXR:0,dmApYR:0,shareAmb:1,shareGeo:1,shareMinAmb:1,shareMinGeo:1,s8uFlushed:true,roomEqFlushed:true,rEqCR:new Float64Array(45),rEqAsym:false,rEqAnyEq:false,lrGainL:1,lrGainR:1,lrDelL:0,lrDelR:0,lrDelFracL:0,lrDelFracR:0,lrThXL:0,lrThYL:0,lrThXR:0,lrThYR:0,lrDelBufL:new Float32Array(256),lrDelBufR:new Float32Array(256),lrDelW:0,rPhL:new Float32Array(64),rPhR:new Float32Array(64),rPhBufL:new Float32Array(64),rPhBufR:new Float32Array(64),rPhW:0,rPhOn:false,rPhAsym:false,surfMode:"neutral",surfCnt:0,surfC:new Float64Array(15),surfSL:new Float64Array(12),surfSR:new Float64Array(12),surfFlushed:true,hrir:null};
 this._perc={pOnF:0,pOnM:0,pOnS:0,pBodyEnv:0,pBodySigEnv:0,pSnapEnvL:0,pSnapEnvR:0,hSlowEnv:0,sSlowEnv:0,fmVolBright:0,pVocHold:0,aOnFA:pS(.0005),aOnFR:pS(.012),aOnMA:pS(.012),aOnMR:pS(.042),aOnSA:pS(.048),aOnSR:pS(.220),pBodyDec:Math.exp(-1/(.032*fs)),pSnapDec:Math.exp(-1/(.016*fs)),aSigAtk:pS(.003),aSigRel:pS(.045),aSustH:1-Math.exp(-(fs>96000?1024:fs>50000?512:256)/(fs*.260)),aVocHoldAtk:pS(.035),pVocHoldDec:Math.exp(-1/(.55*fs))};
 // 68 biquads Float64 propres (0-41 historiques inchangés + 42-53 V5 + 54-59 Boost+ + 60-62 Neural v2 Clean-Bass + 63-67 Percussions isolés isNext&&!heritage) :
 this.bqC=new Float64Array(340);this.bqS=new Float64Array(272);
@@ -431,7 +431,7 @@ this.xtcFirReR=new Float64Array(65);this.xtcFirImR=new Float64Array(65);
 this.xtcFirTauL=-1;this.xtcFirTauR=-1;this.xtcFirGL=-1;this.xtcFirGR=-1;this.xtcFirFc=-1;
 this._buildXtcFir2x2(.000137,.000137,.82,.82,2850);
 const sdK=fs>50000?128:64;
-this._xtcSd={K:sdK,mask:sdK-1,w:0,buf:new Float32Array(sdK),hL:new Float32Array(sdK),hR:new Float32Array(sdK),reL:new Float64Array(129),imL:new Float64Array(129),reR:new Float64Array(129),imR:new Float64Array(129),sym:true,dirty:false,d:-1,hx:99,spk:-1,cal:999,land:-1,s8uCal:-1,hfHp1:0,hfHp2:0,hfAir:0,hfHpA:pHz(2450),hfAirA:pHz(7600)};
+this._xtcSd={K:sdK,mask:sdK-1,w:0,buf:new Float32Array(sdK),hL:new Float32Array(sdK),hR:new Float32Array(sdK),reL:new Float64Array(129),imL:new Float64Array(129),reR:new Float64Array(129),imR:new Float64Array(129),sym:true,dirty:false,d:-1,hx:99,spk:-1,cal:999,land:-1,s8uCal:-1,liveReq:false,live:0,hfHp1:0,hfHp2:0,hfAir:0,hfHpA:pHz(2450),hfAirA:pHz(7600)};
 this._buildXtcStereoDipole(.55,0,.163,0,true);
 // Crossfeed Casque / Bluetooth & 3 profils HRTF (0: Studio Neutre 240 µs, 1: Cinéma Large 310 µs, 2: Binaural Proche 205 µs)
 const xfLen=fs>96000?128:64;this.xfMask=xfLen-1;this.xfBufL=new Float32Array(xfLen);this.xfBufR=new Float32Array(xfLen);this.xfW=0;
@@ -543,7 +543,32 @@ s8.lrDelR=delayUs<0?delInt:0;s8.lrDelFracR=delayUs<0?delFrac:0;
 if(s8.lrDelFracL===0){s8.lrThXL=0;s8.lrThYL=0;}
 if(s8.lrDelFracR===0){s8.lrThXR=0;s8.lrThYR=0;}
 }
+this.roomEqNonZero=!!(s8.rEqAnyEq||s8.lrGainL<.994||s8.lrGainR<.994||s8.lrDelL>0||s8.lrDelR>0||s8.lrDelFracL>0||s8.lrDelFracR>0||s8.rPhOn);
+}
+setRoomPhaseFir(firL,firR){
+const s8=this._s8u;
+if(!Array.isArray(firL)||firL.length!==64){
+if(s8.rPhOn){s8.rPhOn=false;s8.rPhAsym=false;s8.rPhBufL.fill(0);s8.rPhBufR.fill(0);s8.rPhW=0;}
 this.roomEqNonZero=!!(s8.rEqAnyEq||s8.lrGainL<.994||s8.lrGainR<.994||s8.lrDelL>0||s8.lrDelR>0||s8.lrDelFracL>0||s8.lrDelFracR>0);
+return;
+}
+const useR=(Array.isArray(firR)&&firR.length===64)?firR:firL;
+let eL=0,eR=0;
+for(let i=0;i<64;i++){
+const l=+firL[i],r=+useR[i];
+if(!isFinite(l)||!isFinite(r)||Math.abs(l)>2||Math.abs(r)>2){s8.rPhOn=false;return;}
+eL+=l*l;eR+=r*r;
+}
+if(eL<.25||eL>4||eR<.25||eR>4){s8.rPhOn=false;return;}
+const invL=1/Math.sqrt(eL),invR=1/Math.sqrt(eR);
+let asym=false;
+for(let i=0;i<64;i++){
+const vL=(+firL[i])*invL,vR=(+useR[i])*invR;
+s8.rPhL[i]=vL;s8.rPhR[i]=vR;
+if(Math.abs(vL-vR)>1e-4)asym=true;
+}
+s8.rPhAsym=asym;s8.rPhOn=true;
+this.roomEqNonZero=true;
 }
 _setSurfaceMode(modeStr){
 const s8=this._s8u,fs=this.fs||48000;
@@ -674,9 +699,10 @@ hD[n]=sD*sc;hL[n]=sL*sc;hR[n]=sR*sc;
 }
 this.xtcFirTauL=tauL;this.xtcFirTauR=tauR;this.xtcFirGL=gL;this.xtcFirGR=gR;this.xtcFirFc=shadowFc;
 }
-_buildXtcStereoDipole(d,hx,spkHalf,calOffS,isLand){
+_buildXtcStereoDipole(d,hx,spkHalf,calOffS,isLand,liveTracked=false){
 // Synthèse FIR causale exacte Wiener-Hopf (Kirkeby-Nelson + contrôle de coloration énergie constante) résolue par Levinson-Durbin :
 // zéro troncature anti-causale, 0 ms de latence ajoutée, 0 allocation (réutilise sd.reL/imL/reR/imR)
+// + modèle de diffraction de tranche 14,6" et régularisation affinée en suivi de tête actif (liveTracked)
 const sd=this._xtcSd,fs=this.fs||48000,M=256,halfM=128,K=sd.K,invM=1/M;
 const c=343,a=.0875,inv2w0=a/(2*c),twoPi=6.283185307179586,halfPi=1.5707963267948966,thMax=2.6179938779914944,tref=d/c;
 const dx0=-spkHalf-hx,dx1=spkHalf-hx,r0=Math.hypot(dx0,d),r1=Math.hypot(dx1,d);
@@ -693,24 +719,27 @@ const dtL=(t01-t00)+effCalOffS,dtR=(t10-t11)+effCalOffS;
 const causalL=this.ss(-5e-6,25e-6,dtL),causalR=this.ss(-5e-6,25e-6,dtR);
 const calOffL=effCalOffS+Math.max(0,15e-6-dtL),calOffR=effCalOffS+Math.max(0,15e-6-dtR);
 const fHiS=isLand?1465:1280,fHiE=isLand?2000:1900,regLo=isLand?.125:.085,isSym=Math.abs(hx)<1e-4;
+const trackTight=!!(liveTracked&&!isSym),regTrackScale=trackTight?.72:1,sepTrackBoost=trackTight?1.12:1;
 let trig=TraverseeImmersionWorklet._sdTrig;
 if(!trig){const cT=new Float64Array(M),sT=new Float64Array(M);for(let i=0;i<M;i++){const ang=twoPi*i*invM;cT[i]=Math.cos(ang);sT[i]=Math.sin(ang);}trig={c:cT,s:sT};TraverseeImmersionWorklet._sdTrig=trig;}
 const cosT=trig.c,sinT=trig.s;
 const rAuto=sd.reL,pCross=sd.imL,aVec=sd.reR,aNew=sd.imR,hL=sd.hL,hR=sd.hR;
-const solveChan=(alD,gD,tD,alX,gX,tX,calO,caus,outH)=>{
+const solveChan=(alD,gD,tD,alX,gX,tX,azX,calO,caus,outH)=>{
 rAuto.fill(0,0,K);pCross.fill(0,0,K);
+const sAz=Math.sin(azX),sinAzX2=sAz*sAz,useSideBaffle=!!(this.s8uCalEnabled&&trackTight);
 for(let k=0;k<=halfM;k++){
 const mult=(k===0||k===halfM)?1:2,f=k*fs/M,w=twoPi*f;
 const x=w*inv2w0,x2=x*x,invDd=1/(1+x2);
 const hrD=(1+alD*x2)*invDd,hiD=(alD*x-x)*invDd,csD=Math.cos(w*tD),snD=-Math.sin(w*tD);
 const hDr=gD*(hrD*csD-hiD*snD),hDi=gD*(hrD*snD+hiD*csD);
+const baffleShadow=useSideBaffle?(1-.10*sinAzX2*this.ss(850,2100,f)):1;
 const hrX=(1+alX*x2)*invDd,hiX=(alX*x-x)*invDd,csX=Math.cos(w*(tX+calO)),snX=-Math.sin(w*(tX+calO));
-const hXr=gX*(hrX*csX-hiX*snX),hXi=gX*(hrX*snX+hiX*csX);
+const hXr=gX*baffleShadow*(hrX*csX-hiX*snX),hXi=gX*baffleShadow*(hrX*snX+hiX*csX);
 const q=hDr*hDr+hDi*hDi+1e-18;
 const rRe=(hXr*hDr+hXi*hDi)/q,rIm=(hXi*hDr-hXr*hDi)/q;
 const aRe=.5*(1-rRe),aIm=-.5*rIm,a2=aRe*aRe+aIm*aIm;
-const wLoIn=this.ss(245,390,f),wHiOut=this.ss(fHiS,fHiE,f),wSep=caus*wLoIn*(1-wHiOut);
-const wReg=.0020*wSep+regLo*(1-this.ss(230,660,f))+.24*(1-wLoIn)+.72*wHiOut;
+const wLoIn=this.ss(245,390,f),wHiOut=this.ss(fHiS,fHiE,f),wSep=caus*wLoIn*(1-wHiOut)*sepTrackBoost;
+const wReg=(.0020*wSep+regLo*(1-this.ss(230,660,f)))*regTrackScale+.24*(1-wLoIn)+.72*wHiOut;
 const wCol=.009*wSep+.85*this.ss(1750,2220,f);
 const mAk=mult*((wSep+wCol)*a2+wReg);
 const mBr=mult*wSep*(aRe*rRe+aIm*rIm),mBi=mult*wSep*(aRe*rIm-aIm*rRe);
@@ -736,9 +765,9 @@ outH[m]=hm;
 }
 };
 sd.sym=isSym;
-solveChan(al00,g00,t00,al01,g01,t01,calOffL,causalL,hL);
-if(isSym){hR.set(hL);}else{solveChan(al11,g11,t11,al10,g10,t10,calOffR,causalR,hR);}
-sd.d=d;sd.hx=hx;sd.spk=spkHalf;sd.cal=calOffS;sd.land=isLand?1:0;sd.s8uCal=this.s8uCalEnabled?1:0;
+solveChan(al00,g00,t00,al01,g01,t01,az1,calOffL,causalL,hL);
+if(isSym){hR.set(hL);}else{solveChan(al11,g11,t11,al10,g10,t10,az0,calOffR,causalR,hR);}
+sd.d=d;sd.hx=hx;sd.spk=spkHalf;sd.cal=calOffS;sd.land=isLand?1:0;sd.s8uCal=this.s8uCalEnabled?1:0;sd.live=liveTracked?1:0;
 }
 _initNeuralStem4(fs,N,H,hopS){
 const M=TraverseeImmersionWorklet.NEURAL4STEM_MODEL;
@@ -1575,9 +1604,9 @@ if(Math.abs(xtcTauL-this.xtcFirTauL)>3e-6||Math.abs(xtcTauR-this.xtcFirTauR)>3e-
 this._buildXtcFir2x2(xtcTauL,xtcTauR,gFirL,gFirR,xtcHiShadowFc);
 }
 if(isNext&&!this.heritage&&spk>.5){
-const sd=this._xtcSd,s8c=this.s8uCalEnabled?1:0;
-if(Math.abs(dCl-sd.d)>.012||Math.abs(hx-sd.hx)>.005||Math.abs(spkHalf-sd.spk)>.002||Math.abs(calOffS-sd.cal)>2e-6||(this.isLandscape?1:0)!==sd.land||s8c!==sd.s8uCal){
-this._buildXtcStereoDipole(dCl,hx,spkHalf,calOffS,this.isLandscape);
+const sd=this._xtcSd,s8c=this.s8uCalEnabled?1:0,lvReq=sd.liveReq?1:0;
+if(Math.abs(dCl-sd.d)>.012||Math.abs(hx-sd.hx)>.005||Math.abs(spkHalf-sd.spk)>.002||Math.abs(calOffS-sd.cal)>2e-6||(this.isLandscape?1:0)!==sd.land||s8c!==sd.s8uCal||lvReq!==sd.live){
+this._buildXtcStereoDipole(dCl,hx,spkHalf,calOffS,this.isLandscape,sd.liveReq);
 }
 }
 }
@@ -3120,8 +3149,11 @@ const xDispA=xDisp<0?-xDisp:xDisp;
 s8.xDispEnv+=(xDispA>s8.xDispEnv?this.aExcAtk:this.aExcRel)*(xDispA-s8.xDispEnv);
 const s8uVolDrive=.35+.65*this.ss(.35,.80,this.volS);
 const s8uInfraW=this.ss(.028,.085,this.excEnv);
+const coilPwr=Math.max(s8.subEnv*s8.subEnv,.70*s8.xDispEnv*s8.xDispEnv)*s8uVolDrive*s8uVolDrive;
+s8.coilTemp+=(coilPwr>s8.coilTemp?s8.coilHeatA:s8.coilCoolA)*(coilPwr-s8.coilTemp);
 const xDispAssist=.20*this.ss(.22,.50,s8.xDispEnv)*this.ss(.04,.16,s8.subEnv);
-const s8uSubCut=Math.min(.62,(.24*this.ss(.16,.34,s8.subEnv)+.24*s8uInfraW*this.ss(.05,.18,s8.subEnv)+xDispAssist)*s8uVolDrive);
+const coilAssist=.12*this.ss(.045,.16,s8.coilTemp)*this.ss(.04,.16,s8.subEnv);
+const s8uSubCut=Math.min(.62,(.24*this.ss(.16,.34,s8.subEnv)+.24*s8uInfraW*this.ss(.05,.18,s8.subEnv)+xDispAssist+coilAssist)*s8uVolDrive);
 if(s8uSubCut>1e-4){
 const cutL=s8uSubCut*s8.subLpL,cutR=s8uSubCut*s8.subLpR;
 yL-=cutL;yR-=cutR;
@@ -3174,13 +3206,14 @@ sL[si+1]=sL[si];sL[si]=yS;sL[si+3]=sL[si+2];sL[si+2]=oS;yS+=.20*(oS-yS);
 }
 yL=yM+yS;yR=yM-yS;
 preL+=this.s8uMix*(yL-preL);preR+=this.s8uMix*(yR-preR);
-}else if(s8.subEnv>1e-18||s8.xDispEnv>1e-18||s8.subLpL>1e-18||s8.subLpL<-1e-18||s8.subLpR>1e-18||s8.subLpR<-1e-18){s8.subLpL*=.98;s8.subLpR*=.98;s8.subEnv*=.98;s8.xDispEnv*=.98;}else{if(!s8.s8uFlushed){this.s8uSL.fill(0);this.s8uSR.fill(0);s8.exc2S.fill(0);s8.vbBpS.fill(0);s8.s8uFlushed=true;}s8.subLpL=0;s8.subLpR=0;s8.subEnv=0;s8.xDispEnv=0;}
+}else if(s8.subEnv>1e-18||s8.xDispEnv>1e-18||s8.coilTemp>1e-18||s8.subLpL>1e-18||s8.subLpL<-1e-18||s8.subLpR>1e-18||s8.subLpR<-1e-18){s8.subLpL*=.98;s8.subLpR*=.98;s8.subEnv*=.98;s8.xDispEnv*=.98;s8.coilTemp*=.995;}else{if(!s8.s8uFlushed){this.s8uSL.fill(0);this.s8uSR.fill(0);s8.exc2S.fill(0);s8.vbBpS.fill(0);s8.s8uFlushed=true;}s8.subLpL=0;s8.subLpR=0;s8.subEnv=0;s8.xDispEnv=0;s8.coilTemp=0;}
 const roomEqTgt=(isNextP&&this.roomEqEnabled&&this.roomEqNonZero&&this.spkMix>.5)?this.activeDrive:0;
 this.roomEqMix+=aPar*(roomEqTgt-this.roomEqMix);
 if(this.roomEqMix>1e-4){
 s8.roomEqFlushed=false;
 const rCL=this.roomEqC,rCR=s8.rEqAsym?s8.rEqCR:rCL,rL=this.roomEqSL,rR=this.roomEqSR,rCnt=this.roomEqCount;
 let qL=preL,qR=preR;
+if(s8.rEqAnyEq){
 for(let st=0;st<rCnt;st++){
 const ci=st*5,si=st*4;
 let o1=rCL[ci]*qL+rCL[ci+1]*rL[si]+rCL[ci+2]*rL[si+1]-rCL[ci+3]*rL[si+2]-rCL[ci+4]*rL[si+3];
@@ -3189,6 +3222,7 @@ rL[si+1]=rL[si];rL[si]=qL;rL[si+3]=rL[si+2];rL[si+2]=o1;qL=o1;
 let o2=rCR[ci]*qR+rCR[ci+1]*rR[si]+rCR[ci+2]*rR[si+1]-rCR[ci+3]*rR[si+2]-rCR[ci+4]*rR[si+3];
 if(o2>-1e-24&&o2<1e-24)o2=0;
 rR[si+1]=rR[si];rR[si]=qR;rR[si+3]=rR[si+2];rR[si+2]=o2;qR=o2;
+}
 }
 qL*=s8.lrGainL;qR*=s8.lrGainR;
 if(s8.lrDelL>0||s8.lrDelR>0||s8.lrDelFracL>0||s8.lrDelFracR>0){
@@ -3205,8 +3239,16 @@ qR=xR;
 }
 s8.lrDelW=(dw+1)&255;
 }
+if(s8.rPhOn){
+const pw=s8.rPhW,pBL=s8.rPhBufL,pBR=s8.rPhBufR,pHL=s8.rPhL,pHR=s8.rPhAsym?s8.rPhR:pHL;
+pBL[pw]=qL;pBR[pw]=qR;
+let accL=0,accR=0;
+for(let k=0;k<64;k++){const idx=(pw-k)&63;accL+=pHL[k]*pBL[idx];accR+=pHR[k]*pBR[idx];}
+s8.rPhW=(pw+1)&63;
+qL=accL;qR=accR;
+}
 preL+=this.roomEqMix*(qL-preL);preR+=this.roomEqMix*(qR-preR);
-}else if(!s8.roomEqFlushed){this.roomEqSL.fill(0);this.roomEqSR.fill(0);s8.lrDelBufL.fill(0);s8.lrDelBufR.fill(0);s8.lrDelW=0;s8.lrThXL=s8.lrThYL=s8.lrThXR=s8.lrThYR=0;s8.roomEqFlushed=true;}
+}else if(!s8.roomEqFlushed){this.roomEqSL.fill(0);this.roomEqSR.fill(0);s8.lrDelBufL.fill(0);s8.lrDelBufR.fill(0);s8.lrDelW=0;s8.lrThXL=s8.lrThYL=s8.lrThXR=s8.lrThYR=0;s8.rPhBufL.fill(0);s8.rPhBufR.fill(0);s8.rPhW=0;s8.roomEqFlushed=true;}
 if(isNextP&&!this.heritage&&this.spkMix>.5&&s8.surfCnt>0){
 s8.surfFlushed=false;
 const sfC=s8.surfC,sfL=s8.surfSL,sfR=s8.surfSR,sfCnt=s8.surfCnt;

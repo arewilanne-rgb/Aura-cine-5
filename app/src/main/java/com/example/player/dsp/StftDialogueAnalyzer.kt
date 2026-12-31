@@ -694,6 +694,21 @@ class StftDialogueAnalyzer {
             } else {
                 stftCohObj = 0.0
             }
+            if (useCovPae) {
+                val cohObjInst = eCohObj / (eCohObj + eDiffObj + 1e-12)
+                stftCohObj += aCohObj * (cohObjInst - stftCohObj)
+                val kPsiLo = max(1, (250.0 / binHz + 0.5).toInt())
+                for (k in 0 until min(kPsiLo, h)) stftPsiSm[k] = 1.0
+                if (kPsiLo < h) {
+                    stftPsiSm[kPsiLo] = stftPsi[kPsiLo]
+                    for (k in (kPsiLo + 1) until (h - 1)) {
+                        stftPsiSm[k] = 0.2 * stftPsi[k - 1] + 0.6 * stftPsi[k] + 0.2 * stftPsi[k + 1]
+                    }
+                    if (h - 1 > kPsiLo) stftPsiSm[h - 1] = stftPsi[h - 1]
+                }
+            } else {
+                stftCohObj = 0.0
+            }
 
             // F0 / Harmonicity comb estimator on centered spectrum stftPmc[k]
             var bestCombRatio = 0.5

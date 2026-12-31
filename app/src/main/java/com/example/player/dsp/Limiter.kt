@@ -32,11 +32,17 @@ class Limiter : DspStage {
     private val devAirLift = StereoBiquad()
     private var configuredProfile: DeviceProfileSpec? = null
 
-    // SmartAmp < 68 Hz volume-coupled dynamic excursion guard (Tab S8 Ultra NEXT/CUSTOM speakers only)
+    // SmartAmp < 68 Hz volume-coupled dynamic excursion guard + 2nd-order mechanical X(s) + slow voice-coil thermal guard (Tab S8 Ultra NEXT/CUSTOM speakers only)
     private var s8uSubLpA = 0.00704
     private var s8uSubLpL = 0.0
     private var s8uSubLpR = 0.0
     private var s8uSubEnv = 0.0
+    private val s8uExc2 = MonoBiquad()
+    private var s8uXDispEnv = 0.0
+    private var s8uCoilTemp = 0.0
+    private var s8uCoilHeatA = 0.0000035
+    private var s8uCoilCoolA = 0.0000015
+    val lastS8uCoilTemp: Double get() = s8uCoilTemp
 
     // Up to 9-band acoustic Room Auto-EQ (speakers-only, independent L/R curves + micro-delay + L/R gain trim)
     // Accepts legacy 5-band [140..4200 Hz] and 9-band [125..10500 Hz] profiles with zero allocation in process().
@@ -55,6 +61,16 @@ class Limiter : DspStage {
     private var roomDelaySamplesR = 0
     private var roomEqDirty = true
     var hasNonZeroRoomEq: Boolean = false
+        private set
+
+    // Mixed-Phase 64-tap excess-phase inverse FIR (speakers-only, zero-alloc circular buffer; empty = exact 0.00e+0 bypass)
+    private val roomPhaseFirL = DoubleArray(64)
+    private val roomPhaseFirR = DoubleArray(64)
+    private val roomPhaseBufL = DoubleArray(64)
+    private val roomPhaseBufR = DoubleArray(64)
+    private var roomPhaseW = 0
+    private var roomPhaseAsym = false
+    var hasRoomPhaseFir: Boolean = false
         private set
 
     // Physical surface boundary EQ (Next/Custom built-in speakers only; exact 0.00e+0 bypass on NEUTRAL/headphones/V66/CURRENT)
@@ -277,6 +293,9 @@ class Limiter : DspStage {
         doseDownAlpha = 1.0 - exp(-1.0 / (sampleRateHz * l7.DOSE_TAU_DOWN_S))
         excLpA = 1.0 - exp(-2.0 * PI * l7.EXC_GUARD_LP_HZ / sampleRateHz)
         s8uSubLpA = 1.0 - exp(-2.0 * PI * 54.0 / sampleRateHz)
+        s8uExc2.setLowPass(sampleRateHz, 148.0, 0.85)
+        s8uCoilHeatA = 1.0 - exp(-1.0 / (sampleRateHz * 6.0))
+        s8uCoilCoolA = 1.0 - exp(-1.0 / (sampleRateHz * 14.0))
         excAtk = 1.0 - exp(-1.0 / (sampleRateHz * 0.008))
         excRel = 1.0 - exp(-1.0 / (sampleRateHz * 0.095))
         val l5 = DspTuning.L5_SideAndSpatial
@@ -347,7 +366,9 @@ class Limiter : DspStage {
         surfaceEq0.resetState(); surfaceEq1.resetState(); surfaceEq2.resetState()
         surfaceEqWasActive = false
         s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
+        s8uExc2.resetState(); s8uXDispEnv = 0.0; s8uCoilTemp = 0.0
         roomDelayBufL.fill(0.0); roomDelayBufR.fill(0.0); roomDelayW = 0
+        roomPhaseBufL.fill(0.0); roomPhaseBufR.fill(0.0); roomPhaseW = 0
         hrtfPinnaNotch.resetState()
         fatigueBand.resetState()
         fatigueHpBand.resetState()
@@ -474,16 +495,60 @@ class Limiter : DspStage {
         }
     }
 
+    /** Configures the 64-tap mixed-phase excess-phase inverse FIR (empty = exact 0.00e+0 bypass). */
+    fun configureRoomPhaseFir(leftTaps: List<Float>, rightTaps: List<Float>) {
+        if (leftTaps.size != 64) {
+            if (hasRoomPhaseFir) {
+                hasRoomPhaseFir = false
+                roomPhaseAsym = false
+                roomPhaseBufL.fill(0.0)
+                roomPhaseBufR.fill(0.0)
+                roomPhaseW = 0
+            }
+            return
+        }
+        val useR = if (rightTaps.size == 64) rightTaps else leftTaps
+        var eL = 0.0
+        var eR = 0.0
+        for (i in 0 until 64) {
+            val l = leftTaps[i].toDouble()
+            val r = useR[i].toDouble()
+            if (!l.isFinite() || !r.isFinite() || abs(l) > 2.0 || abs(r) > 2.0) {
+                hasRoomPhaseFir = false
+                return
+            }
+            eL += l * l
+            eR += r * r
+        }
+        if (eL < 0.25 || eL > 4.0 || eR < 0.25 || eR > 4.0) {
+            hasRoomPhaseFir = false
+            return
+        }
+        val invL = 1.0 / sqrt(eL)
+        val invR = 1.0 / sqrt(eR)
+        var asym = false
+        for (i in 0 until 64) {
+            val vL = leftTaps[i].toDouble() * invL
+            val vR = useR[i].toDouble() * invR
+            roomPhaseFirL[i] = vL
+            roomPhaseFirR[i] = vR
+            if (abs(vL - vR) > 1e-4) asym = true
+        }
+        roomPhaseAsym = asym
+        hasRoomPhaseFir = true
+    }
+
     /** Configures physical placement boundary EQ (NEUTRAL = exact 0.00e+0 bypass). */
     fun configureSurfaceMode(mode: AuraSurfaceMode) {
-        if (mode == configuredSurfaceMode) return
-        configuredSurfaceMode = mode
+        val resolved = if (mode == AuraSurfaceMode.AUTO) AuraSurfaceMode.NEUTRAL else mode
+        if (resolved == configuredSurfaceMode) return
+        configuredSurfaceMode = resolved
         applySurfaceModeCoefficients()
     }
 
     private fun applySurfaceModeCoefficients() {
         when (configuredSurfaceMode) {
-            AuraSurfaceMode.NEUTRAL -> {
+            AuraSurfaceMode.NEUTRAL, AuraSurfaceMode.AUTO -> {
                 surfaceBandCount = 0
                 surfaceEq0.resetState()
                 surfaceEq1.resetState()
@@ -655,7 +720,7 @@ class Limiter : DspStage {
             sR = devWarmMid.processR(sR)
             sL = devAirLift.processL(sL)
             sR = devAirLift.processR(sR)
-            // SmartAmp < 68 Hz dynamic excursion guard coupled to real hardware volumeDb (Tab S8U NEXT/CUSTOM speakers only)
+            // SmartAmp < 68 Hz dynamic excursion guard + 2nd-order X(s) (148 Hz, Q=0.85) + slow voice-coil thermal protector
             val s8uActive = frame.isNextOrCustom && !frame.isExternalEffective &&
                 frame.deviceProfile === DeviceProfileSpec.TAB_S8_ULTRA && frame.smartAmpVolDrive > 0.0
             if (s8uActive) {
@@ -663,41 +728,80 @@ class Limiter : DspStage {
                 s8uSubLpR += s8uSubLpA * (sR - s8uSubLpR)
                 val s8uSubA = max(abs(s8uSubLpL), abs(s8uSubLpR))
                 s8uSubEnv += (if (s8uSubA > s8uSubEnv) excAtk else excRel) * (s8uSubA - s8uSubEnv)
-                val s8uSubCut = 0.34 * frame.smartAmpVolDrive * smoothStep(0.11, 0.28, s8uSubEnv)
+                val xDisp = s8uExc2.process(0.5 * (sL + sR))
+                val xDispA = abs(xDisp)
+                s8uXDispEnv += (if (xDispA > s8uXDispEnv) excAtk else excRel) * (xDispA - s8uXDispEnv)
+                val coilPwr = max(s8uSubEnv * s8uSubEnv, 0.70 * s8uXDispEnv * s8uXDispEnv) *
+                    frame.smartAmpVolDrive * frame.smartAmpVolDrive
+                s8uCoilTemp += (if (coilPwr > s8uCoilTemp) s8uCoilHeatA else s8uCoilCoolA) * (coilPwr - s8uCoilTemp)
+                val xDispAssist = 0.16 * smoothStep(0.22, 0.50, s8uXDispEnv) * smoothStep(0.04, 0.16, s8uSubEnv)
+                val coilAssist = 0.12 * smoothStep(0.045, 0.16, s8uCoilTemp) * smoothStep(0.04, 0.16, s8uSubEnv)
+                val s8uSubCut = min(
+                    0.56,
+                    (0.34 * smoothStep(0.11, 0.28, s8uSubEnv) + xDispAssist + coilAssist) * frame.smartAmpVolDrive
+                )
                 if (s8uSubCut > 1e-4) {
                     sL -= s8uSubCut * s8uSubLpL
                     sR -= s8uSubCut * s8uSubLpR
                 }
-            } else if (s8uSubEnv != 0.0 || s8uSubLpL != 0.0 || s8uSubLpR != 0.0) {
+            } else if (s8uSubEnv != 0.0 || s8uXDispEnv != 0.0 || s8uCoilTemp != 0.0 || s8uSubLpL != 0.0 || s8uSubLpR != 0.0) {
                 s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
+                s8uExc2.resetState(); s8uXDispEnv = 0.0; s8uCoilTemp = 0.0
             }
             outL += frame.deviceEqMixSm * (sL - outL)
             outR += frame.deviceEqMixSm * (sR - outR)
-        } else if (s8uSubEnv != 0.0 || s8uSubLpL != 0.0 || s8uSubLpR != 0.0) {
+        } else if (s8uSubEnv != 0.0 || s8uXDispEnv != 0.0 || s8uCoilTemp != 0.0 || s8uSubLpL != 0.0 || s8uSubLpR != 0.0) {
             s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
+            s8uExc2.resetState(); s8uXDispEnv = 0.0; s8uCoilTemp = 0.0
         }
 
-        // Up to 9-band Asymmetric L/R Room Auto-EQ + L/R trim + micro-delay (speakers-only, 0-diff bypass on headphones or off)
-        if (frame.roomEqMixSm > 1e-4 && hasNonZeroRoomEq && !frame.isExternalEffective) {
+        // Up to 9-band Asymmetric L/R Room Auto-EQ + L/R trim + micro-delay + 64-tap Mixed-Phase FIR (speakers-only, 0-diff bypass on headphones or off)
+        if (frame.roomEqMixSm > 1e-4 && (hasNonZeroRoomEq || hasRoomPhaseFir) && !frame.isExternalEffective) {
             roomEqWasActive = true
             var rEqL = outL
             var rEqR = outR
-            for (i in 0 until activeRoomEqCount) {
-                if (abs(configuredRoomEqLeftDb[i]) > 0.03) {
-                    rEqL = roomEqLeft[i].process(rEqL)
+            if (hasNonZeroRoomEq) {
+                for (i in 0 until activeRoomEqCount) {
+                    if (abs(configuredRoomEqLeftDb[i]) > 0.03) {
+                        rEqL = roomEqLeft[i].process(rEqL)
+                    }
+                    if (abs(configuredRoomEqRightDb[i]) > 0.03) {
+                        rEqR = roomEqRight[i].process(rEqR)
+                    }
                 }
-                if (abs(configuredRoomEqRightDb[i]) > 0.03) {
-                    rEqR = roomEqRight[i].process(rEqR)
+                rEqL *= roomGainTrimL
+                rEqR *= roomGainTrimR
+                if (roomDelaySamplesL > 0 || roomDelaySamplesR > 0) {
+                    roomDelayBufL[roomDelayW] = rEqL
+                    roomDelayBufR[roomDelayW] = rEqR
+                    if (roomDelaySamplesL > 0) rEqL = roomDelayBufL[(roomDelayW - roomDelaySamplesL) and 255]
+                    if (roomDelaySamplesR > 0) rEqR = roomDelayBufR[(roomDelayW - roomDelaySamplesR) and 255]
+                    roomDelayW = (roomDelayW + 1) and 255
                 }
             }
-            rEqL *= roomGainTrimL
-            rEqR *= roomGainTrimR
-            if (roomDelaySamplesL > 0 || roomDelaySamplesR > 0) {
-                roomDelayBufL[roomDelayW] = rEqL
-                roomDelayBufR[roomDelayW] = rEqR
-                if (roomDelaySamplesL > 0) rEqL = roomDelayBufL[(roomDelayW - roomDelaySamplesL) and 255]
-                if (roomDelaySamplesR > 0) rEqR = roomDelayBufR[(roomDelayW - roomDelaySamplesR) and 255]
-                roomDelayW = (roomDelayW + 1) and 255
+            if (hasRoomPhaseFir) {
+                val pw = roomPhaseW
+                roomPhaseBufL[pw] = rEqL
+                roomPhaseBufR[pw] = rEqR
+                var accL = 0.0
+                var accR = 0.0
+                if (roomPhaseAsym) {
+                    for (k in 0 until 64) {
+                        val idx = (pw - k) and 63
+                        accL += roomPhaseFirL[k] * roomPhaseBufL[idx]
+                        accR += roomPhaseFirR[k] * roomPhaseBufR[idx]
+                    }
+                } else {
+                    for (k in 0 until 64) {
+                        val idx = (pw - k) and 63
+                        val tap = roomPhaseFirL[k]
+                        accL += tap * roomPhaseBufL[idx]
+                        accR += tap * roomPhaseBufR[idx]
+                    }
+                }
+                roomPhaseW = (pw + 1) and 63
+                rEqL = accL
+                rEqR = accR
             }
             outL += frame.roomEqMixSm * (rEqL - outL)
             outR += frame.roomEqMixSm * (rEqR - outR)
@@ -709,6 +813,9 @@ class Limiter : DspStage {
             roomDelayBufL.fill(0.0)
             roomDelayBufR.fill(0.0)
             roomDelayW = 0
+            roomPhaseBufL.fill(0.0)
+            roomPhaseBufR.fill(0.0)
+            roomPhaseW = 0
             roomEqWasActive = false
         }
 

@@ -110,6 +110,7 @@ class DspChain {
         frame.quietFloorGate = 1.0
         frame.stftOrchComplex = 0.0
         frame.stftCohObj = 0.0
+        frame.stftCohObj = 0.0
         frame.stageBloom = 0.0
         frame.stemVoice = 0.0
         frame.stemSfx = 0.0
@@ -303,6 +304,7 @@ class DspChain {
             f.stftCenterPurity = 1.0
             f.stftHarmonicity = 0.0
             f.stftCoherence = 1.0
+            f.stftCohObj = 0.0
             f.stftCohObj = 0.0
             f.stftSpeakerChange = 0.0
             f.stftSyllabicMod = 0.0

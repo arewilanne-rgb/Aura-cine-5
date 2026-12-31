@@ -225,6 +225,7 @@ fun AuraNativeOfflinePlayerScreen(
                     isLandscape = uiState.telemetry.isLandscape,
                     volumeDb = uiState.telemetry.volumeDb,
                     liveHeadPose = uiState.liveHeadPose,
+                    detectedAutoSurface = uiState.detectedAutoSurface,
                 )
             )
         }
@@ -247,6 +248,7 @@ fun AuraNativeOfflinePlayerScreen(
     LaunchedEffect(
         uiState.settings,
         uiState.liveHeadPose,
+        uiState.detectedAutoSurface,
         uiState.telemetry.isExternalOutput,
         uiState.telemetry.isLandscape,
         uiState.telemetry.volumeDb,
@@ -258,6 +260,7 @@ fun AuraNativeOfflinePlayerScreen(
                 isLandscape = uiState.telemetry.isLandscape,
                 volumeDb = uiState.telemetry.volumeDb,
                 liveHeadPose = uiState.liveHeadPose,
+                detectedAutoSurface = uiState.detectedAutoSurface,
             )
         )
     }

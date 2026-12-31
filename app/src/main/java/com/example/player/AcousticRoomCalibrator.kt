@@ -69,6 +69,9 @@ class AcousticRoomCalibrator {
         val roomEqBandsRightDb: List<Float> = roomEqBandsDb,
         val lrGainTrimDb: Float = 0f,
         val lrDelayMicros: Float = 0f,
+        val speakerThdPct: Float = 0f,
+        val roomPhaseFirLeft: List<Float> = emptyList(),
+        val roomPhaseFirRight: List<Float> = emptyList(),
         val errorMessage: String? = null,
     )
 
@@ -78,6 +81,8 @@ class AcousticRoomCalibrator {
         const val NOISE_WINDOW_SAMPLES = 28_800 // 0.60 s ambient silence check
         const val SLOT_SAMPLES = 72_000 // 1.50 s per chirp + 0.40 s room decay tail
         const val MIN_VALID_SNR_DB = 16.0 // Above extreme-value crest of pure noise (~13 dB over 22k samples)
+        const val ROOM_PHASE_FIR_TAPS = 64 // 1.33 ms at 48 kHz (center tap 16 -> 0.33 ms causal headroom)
+        const val ROOM_PHASE_FIR_CENTER = 16
         val ROOM_EQ_CENTERS_HZ: DoubleArray = doubleArrayOf(140.0, 320.0, 750.0, 1800.0, 4200.0)
         val ROOM_EQ_CENTERS_HZ_9: DoubleArray = doubleArrayOf(
             125.0, 220.0, 400.0, 720.0, 1300.0, 2300.0, 4000.0, 6800.0, 10500.0
@@ -195,6 +200,15 @@ class AcousticRoomCalibrator {
          * Returns correlation array of length `signal.size`.
          */
         fun crossCorrelateFft(signal: FloatArray, reference: FloatArray): FloatArray {
+            val full = crossCorrelateFftFull(signal, reference)
+            return full.copyOf(signal.size)
+        }
+
+        /**
+         * Full circular radix-2 FFT cross-correlation preserving negative lags at the tail
+         * (`fftSize + lag`) so Farina H2/H3 harmonic impulse responses can be extracted without extra sweeps.
+         */
+        internal fun crossCorrelateFftFull(signal: FloatArray, reference: FloatArray): FloatArray {
             val minLen = signal.size + reference.size
             var fftSize = 1
             while (fftSize < minLen) fftSize = fftSize shl 1
@@ -227,11 +241,197 @@ class AcousticRoomCalibrator {
             }
             fftInPlace(sRe, sIm, true)
 
-            val out = FloatArray(signal.size)
+            val out = FloatArray(fftSize)
             for (i in out.indices) {
                 out[i] = (sRe[i] * norm).toFloat()
             }
             return out
+        }
+
+        /**
+         * Angelo Farina (AES 2000) log-chirp harmonic distortion extractor:
+         * H2 and H3 appear at exact negative lags `Δn_m = -T * ln(m) / ln(fEnd / fStart)` before `peakIdx`.
+         * Returns estimated H2+H3 THD percentage (0..25%) with local noise-floor subtraction.
+         */
+        fun extractFarinaThdPct(
+            fullCorr: FloatArray,
+            peakIdx: Int,
+            chirpSamples: Int = CHIRP_SAMPLES,
+            sampleRate: Int = SAMPLE_RATE,
+            fStartHz: Double = 110.0,
+            fEndHz: Double = 12_000.0,
+        ): Float {
+            val n = fullCorr.size
+            if (n < chirpSamples || peakIdx < 0 || peakIdx >= n) return 0f
+            val lnRatio = ln(fEndHz / fStartHz)
+            if (lnRatio <= 0.1) return 0f
+
+            val halfWin = (sampleRate * 0.004).toInt().coerceIn(32, 256)
+            fun windowEnergy(centerIdx: Int): Double {
+                var sum = 0.0
+                for (d in -halfWin..halfWin) {
+                    val idx = ((centerIdx + d) % n + n) % n
+                    val v = fullCorr[idx].toDouble()
+                    sum += v * v
+                }
+                return sum
+            }
+
+            val e1 = windowEnergy(peakIdx)
+            if (e1 < 1e-10) return 0f
+
+            val frac2 = (ln(2.0) / lnRatio).coerceIn(0.05, 0.45)
+            val frac3 = (ln(3.0) / lnRatio).coerceIn(0.05, 0.45)
+            val lag2 = (chirpSamples * frac2).toInt()
+            val lag3 = (chirpSamples * frac3).toInt()
+
+            // Estimate local noise energy in two clean quiet windows away from H1's 1/f skirt & H2/H3 peaks
+            val noiseE = 0.5 * (
+                windowEnergy(peakIdx - ((lag2 + lag3) / 2)) +
+                    windowEnergy(peakIdx - lag3 - (sampleRate * 0.062).toInt().coerceAtLeast(1024))
+                )
+            // Exact Parseval energy ratio for un-whitened matched-filter log-chirp deconvolution (|S(f)|^2 ~ 1/f):
+            // E_1 ~ int_{f1}^{f2} 1/f^2 df, E_m ~ a_m^2 * int_{m*f1}^{f2} 1/f^2 df
+            val fullInt = (1.0 / fStartHz - 1.0 / fEndHz).coerceAtLeast(1e-9)
+            val int2 = (1.0 / (2.0 * fStartHz) - 1.0 / fEndHz).coerceAtLeast(fullInt * 0.15)
+            val int3 = (1.0 / (3.0 * fStartHz) - 1.0 / fEndHz).coerceAtLeast(fullInt * 0.10)
+            val scale2 = fullInt / int2
+            val scale3 = fullInt / int3
+
+            val e2 = max(0.0, windowEnergy(peakIdx - lag2) - noiseE) * scale2
+            val e3 = max(0.0, windowEnergy(peakIdx - lag3) - noiseE) * scale3
+
+            val thd = 100.0 * sqrt((e2 + e3) / e1)
+            if (!thd.isFinite() || thd < 0.05) return 0f
+            return (kotlin.math.round(thd * 10.0) / 10.0).toFloat().coerceIn(0f, 25f)
+        }
+
+        private fun smoothStepD(edge0: Double, edge1: Double, x: Double): Double {
+            if (edge1 <= edge0) return if (x >= edge1) 1.0 else 0.0
+            val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0.0, 1.0)
+            return t * t * (3.0 - 2.0 * t)
+        }
+
+        /**
+         * Mixed-Phase excess-phase inverse FIR (64 taps, center tap 16 -> 0.33 ms pre-ringing headroom).
+         * Pure all-pass phase correction (`|C(f)| = 1.0`) restricted to `[250 Hz .. maxBandHz]` so it has
+         * zero overlap with the 9-band amplitude Room Auto-EQ and leaves sub-bass (<250 Hz) & air untouched.
+         * Returns emptyList() if the measured impulse is already phase-coherent (bypass).
+         */
+        fun extractRoomPhaseFir64(
+            ir: FloatArray,
+            peakIdx: Int,
+            sampleRate: Int = SAMPLE_RATE,
+            maxBandHz: Double = 6200.0,
+        ): List<Float> {
+            if (ir.isEmpty() || peakIdx !in ir.indices) return emptyList()
+            val fftSize = 2048
+            val preSamples = (sampleRate * 0.0015).toInt().coerceIn(16, 128)
+            val postSamples = (sampleRate * 0.010).toInt().coerceIn(128, 768)
+            val polarity = if (ir[peakIdx] < 0f) -1.0 else 1.0
+
+            val hRe = DoubleArray(fftSize)
+            val hIm = DoubleArray(fftSize)
+            // Center peakIdx at time 0 circularly so bulk propagation delay has 0 linear phase slope
+            for (i in 0..postSamples) {
+                val src = peakIdx + i
+                if (src in ir.indices) {
+                    val fadeOut = if (i > postSamples - 96) {
+                        0.5 * (1.0 + cos(PI * (i - (postSamples - 96)) / 96.0))
+                    } else {
+                        1.0
+                    }
+                    hRe[i] = ir[src].toDouble() * polarity * fadeOut
+                }
+            }
+            for (i in 1..preSamples) {
+                val src = peakIdx - i
+                if (src in ir.indices) {
+                    val fadeIn = 0.5 * (1.0 + cos(PI * i / preSamples.toDouble()))
+                    hRe[fftSize - i] = ir[src].toDouble() * polarity * fadeIn
+                }
+            }
+            fftInPlace(hRe, hIm, false)
+
+            // Reference median magnitude inside [350 .. 2000 Hz] to gate deep spectral nulls
+            val binHz = sampleRate.toDouble() / fftSize.toDouble()
+            val refLo = max(1, (350.0 / binHz).toInt())
+            val refHi = min(fftSize / 2 - 1, (2000.0 / binHz).toInt()).coerceAtLeast(refLo)
+            val refMags = DoubleArray(refHi - refLo + 1) { idx ->
+                val k = refLo + idx
+                kotlin.math.hypot(hRe[k], hIm[k])
+            }
+            refMags.sort()
+            val medMag = refMags[refMags.size / 2]
+            if (!medMag.isFinite() || medMag < 1e-9) return emptyList()
+
+            val cRe = DoubleArray(fftSize)
+            val cIm = DoubleArray(fftSize)
+            val center = ROOM_PHASE_FIR_CENTER
+            val half = fftSize / 2
+            val hiStart = (maxBandHz * 0.78).coerceAtLeast(600.0)
+
+            // DC & Nyquist: pure unit delay by `center` samples
+            cRe[0] = 1.0
+            cIm[0] = 0.0
+            val nyqSign = if ((center and 1) == 0) 1.0 else -1.0
+            cRe[half] = nyqSign
+            cIm[half] = 0.0
+
+            for (k in 1 until half) {
+                val f = k * binHz
+                val wFreq = smoothStepD(250.0, 420.0, f) * (1.0 - smoothStepD(hiStart, maxBandHz, f))
+                val mag = kotlin.math.hypot(hRe[k], hIm[k])
+                val wMag = smoothStepD(0.20, 0.50, mag / medMag)
+                val w = wFreq * wMag
+
+                val phi = if (w > 1e-5 && mag > 1e-12) {
+                    kotlin.math.atan2(hIm[k], hRe[k])
+                } else {
+                    0.0
+                }
+                // Pure all-pass excess-phase inversion (-w * phi) + causal center delay (-2*PI*k*center/N)
+                val corrAngle = -w * phi
+                val delayAngle = -2.0 * PI * k * center / fftSize
+                val totalAngle = corrAngle + delayAngle
+                val cr = cos(totalAngle)
+                val ci = sin(totalAngle)
+                cRe[k] = cr
+                cIm[k] = ci
+                cRe[fftSize - k] = cr
+                cIm[fftSize - k] = -ci
+            }
+
+            fftInPlace(cRe, cIm, true)
+
+            val taps = DoubleArray(ROOM_PHASE_FIR_TAPS)
+            val edge = 6
+            var energy = 0.0
+            for (n in 0 until ROOM_PHASE_FIR_TAPS) {
+                val win = when {
+                    n < edge -> 0.5 * (1.0 - cos(PI * (n + 1) / (edge + 1).toDouble()))
+                    n >= ROOM_PHASE_FIR_TAPS - edge ->
+                        0.5 * (1.0 - cos(PI * (ROOM_PHASE_FIR_TAPS - n) / (edge + 1).toDouble()))
+                    else -> 1.0
+                }
+                val v = cRe[n] * win
+                taps[n] = v
+                energy += v * v
+            }
+            if (!energy.isFinite() || energy < 0.25) return emptyList()
+            val invNorm = 1.0 / sqrt(energy)
+            var maxDeltaFromIdentity = 0.0
+            val result = ArrayList<Float>(ROOM_PHASE_FIR_TAPS)
+            for (n in 0 until ROOM_PHASE_FIR_TAPS) {
+                val v = taps[n] * invNorm
+                val id = if (n == center) 1.0 else 0.0
+                val d = abs(v - id)
+                if (d > maxDeltaFromIdentity) maxDeltaFromIdentity = d
+                result.add(v.toFloat())
+            }
+            // Bypass when impulse is already phase-coherent (no unnecessary convolution)
+            if (maxDeltaFromIdentity < 0.03) return emptyList()
+            return result
         }
 
         private fun fftInPlace(re: DoubleArray, im: DoubleArray, inverse: Boolean) {
@@ -425,15 +625,24 @@ class AcousticRoomCalibrator {
                 return recorded.copyOfRange(start, end)
             }
 
-            val irL1 = crossCorrelateFft(extractSlot(0), chirp)
-            val irR1 = crossCorrelateFft(extractSlot(1), chirp)
-            val irL2 = crossCorrelateFft(extractSlot(2), chirp)
-            val irR2 = crossCorrelateFft(extractSlot(3), chirp)
-            val irStereo = crossCorrelateFft(extractSlot(4), chirp)
+            val fullL1 = crossCorrelateFftFull(extractSlot(0), chirp)
+            val fullR1 = crossCorrelateFftFull(extractSlot(1), chirp)
+            val fullL2 = crossCorrelateFftFull(extractSlot(2), chirp)
+            val fullR2 = crossCorrelateFftFull(extractSlot(3), chirp)
+            val fullStereo = crossCorrelateFftFull(extractSlot(4), chirp)
+
+            val slotLen = min(SLOT_SAMPLES, fullL1.size)
+            val irL1 = fullL1.copyOf(slotLen)
+            val irR1 = fullR1.copyOf(slotLen)
+            val irL2 = fullL2.copyOf(slotLen)
+            val irR2 = fullR2.copyOf(slotLen)
+            val irStereo = fullStereo.copyOf(slotLen)
 
             // Coherent average of L1+L2 and R1+R2 (+3 dB SNR improvement)
             val irL = FloatArray(min(irL1.size, irL2.size)) { i -> 0.5f * (irL1[i] + irL2[i]) }
             val irR = FloatArray(min(irR1.size, irR2.size)) { i -> 0.5f * (irR1[i] + irR2[i]) }
+            val fullL = FloatArray(min(fullL1.size, fullL2.size)) { i -> 0.5f * (fullL1[i] + fullL2[i]) }
+            val fullR = FloatArray(min(fullR1.size, fullR2.size)) { i -> 0.5f * (fullR1[i] + fullR2[i]) }
 
             val stL1 = analyzeImpulse(irL1, sampleRate)
             val stL2 = analyzeImpulse(irL2, sampleRate)
@@ -543,6 +752,25 @@ class AcousticRoomCalibrator {
                 0.0
             }
 
+            // 5c. Farina H2+H3 harmonic distortion diagnostic + Mixed-Phase 64-tap excess-phase FIR
+            val thdL = extractFarinaThdPct(fullL, stL.peakIndex, chirp.size, sampleRate)
+            val thdR = extractFarinaThdPct(fullR, stR.peakIndex, chirp.size, sampleRate)
+            val speakerThdPct = (kotlin.math.round((0.5 * (thdL + thdR)) * 10.0) / 10.0).toFloat()
+
+            val roomPhaseFirLeft: List<Float>
+            val roomPhaseFirRight: List<Float>
+            if (asymAllowed) {
+                roomPhaseFirLeft = extractRoomPhaseFir64(irL, stL.peakIndex, sampleRate, maxBandHz = 6200.0)
+                roomPhaseFirRight = extractRoomPhaseFir64(irR, stR.peakIndex, sampleRate, maxBandHz = 6200.0)
+            } else if (avgSnrDb >= MIN_VALID_SNR_DB) {
+                val symFir = extractRoomPhaseFir64(irStereo, stStereo.peakIndex, sampleRate, maxBandHz = 2600.0)
+                roomPhaseFirLeft = symFir
+                roomPhaseFirRight = symFir
+            } else {
+                roomPhaseFirLeft = emptyList()
+                roomPhaseFirRight = emptyList()
+            }
+
             // 6. Confidence score from real SNR & L/R consistency
             val snrScore = ((avgSnrDb - MIN_VALID_SNR_DB) / 22.0).coerceIn(0.0, 1.0)
             val lrConsistency = 1.0 - (abs(stL.drrDb - stR.drrDb) / 14.0).coerceIn(0.0, 0.45)
@@ -563,6 +791,9 @@ class AcousticRoomCalibrator {
                 roomEqBandsRightDb = roomEqRight,
                 lrGainTrimDb = (kotlin.math.round(rawLrGainTrimDb * 10.0) / 10.0).toFloat(),
                 lrDelayMicros = (kotlin.math.round(rawLrDelayUs * 10.0) / 10.0).toFloat(),
+                speakerThdPct = speakerThdPct,
+                roomPhaseFirLeft = roomPhaseFirLeft,
+                roomPhaseFirRight = roomPhaseFirRight,
             )
         }
 

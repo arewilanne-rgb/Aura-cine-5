@@ -193,6 +193,7 @@ fun AuraBrowserScreen(
             },
             onStreamFound = { url, pageUrl -> viewModel.onStreamFound(url, pageUrl) },
             livePoseProvider = { viewModel.currentLiveHeadPose() },
+            detectedAutoSurfaceProvider = { viewModel.currentDetectedAutoSurface() },
         )
     }
 
@@ -798,7 +799,7 @@ fun AuraBrowserScreen(
             onToggleLiveHeadTracking = ::requestToggleLiveHeadTracking,
             onSelectSceneRespiration = viewModel::setSceneRespiration,
             onCalibrationRunningChanged = viewModel::setCalibrationRunning,
-            onSaveCalibration = { dist, spkHalf, hrtf, room, headOffset, xtcCalUs, roomEqBands, roomEqEnabled, roomEqLeft, roomEqRight, lrGainDb, lrDelayUs ->
+            onSaveCalibration = { dist, spkHalf, hrtf, room, headOffset, xtcCalUs, roomEqBands, roomEqEnabled, roomEqLeft, roomEqRight, lrGainDb, lrDelayUs, phaseFirL, phaseFirR ->
                 viewModel.saveCalibration(
                     dist = dist,
                     spkHalfMeters = spkHalf,
@@ -812,6 +813,8 @@ fun AuraBrowserScreen(
                     roomEqBandsRightDb = roomEqRight,
                     roomLrGainTrimDb = lrGainDb,
                     roomLrDelayMicros = lrDelayUs,
+                    roomPhaseFirLeft = phaseFirL,
+                    roomPhaseFirRight = phaseFirR,
                 )
             },
             onCalVoiceBodyChange = viewModel::setCalVoiceBody,

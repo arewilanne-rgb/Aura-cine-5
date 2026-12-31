@@ -180,12 +180,14 @@ class Spatial : DspStage {
     private val sdImL = DoubleArray(129)
     private val sdReR = DoubleArray(129)
     private val sdImR = DoubleArray(129)
+    private val sdHTmp = DoubleArray(128)
     private var sdD = -1.0
     private var sdHx = 0.0
     private var sdSpk = -1.0
     private var sdCal = -1.0
     private var sdLand = -1
     private var sdS8uCal = -1
+    private var sdLive = -1
     private var sdSym = true
     private var sdActiveDirty = false
 
@@ -237,6 +239,8 @@ class Spatial : DspStage {
 
     companion object {
         private const val INV_SQRT_8 = 0.35355339059327373
+        private val SD_COS_T = DoubleArray(256) { i -> cos(2.0 * PI * i / 256.0) }
+        private val SD_SIN_T = DoubleArray(256) { i -> sin(2.0 * PI * i / 256.0) }
     }
 
     override fun prepare(sampleRateHz: Double) {
@@ -622,8 +626,10 @@ class Spatial : DspStage {
     }
 
     /**
-     * Chantier 2.1: Causal Woodworth-Kirke Stereo-Dipole 2x2 FIR (`64` taps <=50 kHz, `128` taps >50 kHz).
-     * Exact acoustic parity with WebView `_buildXtcStereoDipole` (zero allocations in render loop).
+     * Exact causal Wiener-Hopf Stereo-Dipole 2x2 FIR (Kirkeby-Nelson + constant-energy coloration control)
+     * solved via Levinson-Durbin (`64` taps <=50 kHz, `128` taps >50 kHz; zero allocations in render loop).
+     * Exact acoustic parity with WebView `_buildXtcStereoDipole`, plus Tab S8 Ultra side-firing baffle diffraction
+     * and live-head-tracked off-axis regularization tightening when `liveTracked = true`.
      */
     internal fun rebuildXtcStereoDipole(
         d: Double,
@@ -632,11 +638,13 @@ class Spatial : DspStage {
         calOffS: Double,
         isLand: Boolean,
         s8uCal: Boolean,
+        liveTracked: Boolean = false,
     ) {
         val fs = sampleRateHz
         val m = 256
         val halfM = 128
         val kTaps = sdK
+        val invM = 1.0 / m
         val c = 343.0
         val a = 0.0875
         val inv2w0 = a / (2.0 * c)
@@ -666,126 +674,137 @@ class Spatial : DspStage {
         val al10 = 1.05 + 0.95 * cos(min(th10, thMax) / thMax * PI); val t10 = r0 / c + lag(th10) - tRef; val g10 = d / r0
         val al11 = 1.05 + 0.95 * cos(min(th11, thMax) / thMax * PI); val t11 = r1 / c + lag(th11) - tRef; val g11 = d / r1
 
-        val effCalOffS = calOffS + if (s8uCal) (if (isLand) 8e-6 else 6e-6) else 0.0
+        val effCalOffS = calOffS + if (s8uCal) (if (isLand) 15e-6 else 11e-6) else 0.0
         val dtL = (t01 - t00) + effCalOffS
         val dtR = (t10 - t11) + effCalOffS
         val causalL = smoothStep(-5e-6, 25e-6, dtL)
         val causalR = smoothStep(-5e-6, 25e-6, dtR)
-        // A Stereo-Dipole Side filter requires BOTH ear paths to be causal; when extreme head offset breaks one side's causality,
-        // smoothly recede the low-mid dipole together while letting the clean HF presence head-shadow projection carry >2 kHz ILD.
-        val causalBoth = min(causalL, causalR)
         val calOffL = effCalOffS + max(0.0, 15e-6 - dtL)
         val calOffR = effCalOffS + max(0.0, 15e-6 - dtR)
 
-        val fHiS = if (isLand) 1400.0 else 1250.0
-        val fHiE = if (isLand) 2200.0 else 2000.0
-        val fEnvS = if (isLand) 1700.0 else 1550.0
-        val fEnvE = if (isLand) 2600.0 else 2400.0
-        val capLo = if (isLand) 1.96 else 1.90
-        val capHi = if (isLand) 1.25 else 1.22
+        val fHiS = if (isLand) 1465.0 else 1280.0
+        val fHiE = if (isLand) 2000.0 else 1900.0
+        val regLo = if (isLand) 0.125 else 0.085
         val isSym = abs(hx) < 1e-4
+        val trackTight = liveTracked && !isSym
+        val regTrackScale = if (trackTight) 0.72 else 1.0
+        val sepTrackBoost = if (trackTight) 1.12 else 1.0
 
-        for (k in 0..halfM) {
-            val f = k.toDouble() * fs / m
-            val wBand = smoothStep(245.0, 420.0, f) * (1.0 - smoothStep(fEnvS, fEnvE, f))
-            if (wBand < 1e-6 || causalBoth < 1e-6) {
-                sdReL[k] = 0.0; sdImL[k] = 0.0; sdReR[k] = 0.0; sdImR[k] = 0.0
-                continue
+        val cosT = SD_COS_T
+        val sinT = SD_SIN_T
+        val rAuto = sdReL
+        val pCross = sdImL
+        val aVec = sdReR
+        val aNew = sdImR
+
+        fun solveChan(
+            alD: Double,
+            gD: Double,
+            tD: Double,
+            alX: Double,
+            gX: Double,
+            tX: Double,
+            azX: Double,
+            calO: Double,
+            caus: Double,
+            outH: FloatArray,
+        ) {
+            for (n in 0 until kTaps) {
+                rAuto[n] = 0.0
+                pCross[n] = 0.0
             }
-            val w = twoPi * f
-            val hiBlend = smoothStep(fHiS, fHiE, f)
-            val rhoBase = (0.92 - 0.60 * hiBlend) * wBand * causalBoth
-            val beta = 0.003 + 0.18 * hiBlend
-            val cap = capLo + (capHi - capLo) * hiBlend
-            val x = w * inv2w0
-            val x2 = x * x
-            val invDd = 1.0 / (1.0 + x2)
+            val sinAzX2 = sin(azX).let { it * it }
+            val useSideBaffle = s8uCal && trackTight
+            for (k in 0..halfM) {
+                val mult = if (k == 0 || k == halfM) 1.0 else 2.0
+                val f = k.toDouble() * fs * invM
+                val w = twoPi * f
+                val x = w * inv2w0
+                val x2 = x * x
+                val invDd = 1.0 / (1.0 + x2)
+                val hrD = (1.0 + alD * x2) * invDd
+                val hiD = (alD * x - x) * invDd
+                val csD = cos(w * tD)
+                val snD = -sin(w * tD)
+                val hDr = gD * (hrD * csD - hiD * snD)
+                val hDi = gD * (hrD * snD + hiD * csD)
 
-            val calCsL = cos(-w * calOffL); val calSnL = sin(-w * calOffL)
-            val hr00 = (1.0 + al00 * x2) * invDd; val hi00 = (al00 * x - x) * invDd
-            val cs00 = cos(w * t00); val sn00 = -sin(w * t00)
-            val h00Re = g00 * (hr00 * cs00 - hi00 * sn00); val h00Im = g00 * (hr00 * sn00 + hi00 * cs00)
-            val hr01 = (1.0 + al01 * x2) * invDd; val hi01 = (al01 * x - x) * invDd
-            val cs01 = cos(w * t01); val sn01 = -sin(w * t01)
-            val h01Re = g01 * (hr01 * cs01 - hi01 * sn01); val h01Im = g01 * (hr01 * sn01 + hi01 * cs01)
-            val qL = h00Re * h00Re + h00Im * h00Im + 1e-18
-            val rLRe = (h01Re * h00Re + h01Im * h00Im) / qL
-            val rLIm = (h01Im * h00Re - h01Re * h00Im) / qL
-            val rcLRe = rLRe * calCsL - rLIm * calSnL
-            val rcLIm = rLRe * calSnL + rLIm * calCsL
-            val rrLRe = rhoBase * rcLRe; val rrLIm = rhoBase * rcLIm
-            val dLRe = 1.0 - rrLRe; val dLIm = -rrLIm
-            val dqL = dLRe * dLRe + dLIm * dLIm + beta
-            var dsLRe = (2.0 * rrLRe * dLRe + 2.0 * rrLIm * dLIm) / dqL
-            var dsLIm = (2.0 * rrLIm * dLRe - 2.0 * rrLRe * dLIm) / dqL
-            val tLRe = 1.0 + dsLRe
-            val magL = hypot(tLRe, dsLIm)
-            if (magL > cap) {
-                val sc = cap / magL
-                dsLRe = tLRe * sc - 1.0
-                dsLIm *= sc
-            }
-            sdReL[k] = dsLRe; sdImL[k] = dsLIm
-
-            if (isSym) {
-                sdReR[k] = dsLRe; sdImR[k] = dsLIm
-            } else {
-                val calCsR = cos(-w * calOffR); val calSnR = sin(-w * calOffR)
-                val hr10 = (1.0 + al10 * x2) * invDd; val hi10 = (al10 * x - x) * invDd
-                val cs10 = cos(w * t10); val sn10 = -sin(w * t10)
-                val h10Re = g10 * (hr10 * cs10 - hi10 * sn10); val h10Im = g10 * (hr10 * sn10 + hi10 * cs10)
-                val hr11 = (1.0 + al11 * x2) * invDd; val hi11 = (al11 * x - x) * invDd
-                val cs11 = cos(w * t11); val sn11 = -sin(w * t11)
-                val h11Re = g11 * (hr11 * cs11 - hi11 * sn11); val h11Im = g11 * (hr11 * sn11 + hi11 * cs11)
-                val qR = h11Re * h11Re + h11Im * h11Im + 1e-18
-                val rRRe = (h10Re * h11Re + h10Im * h11Im) / qR
-                val rRIm = (h10Im * h11Re - h10Re * h11Im) / qR
-                val rcRRe = rRRe * calCsR - rRIm * calSnR
-                val rcRIm = rRRe * calSnR + rRIm * calCsR
-                val rrRRe = rhoBase * rcRRe; val rrRIm = rhoBase * rcRIm
-                val dRRe = 1.0 - rrRRe; val dRIm = -rrRIm
-                val dqR = dRRe * dRRe + dRIm * dRIm + beta
-                var dsRRe = (2.0 * rrRRe * dRRe + 2.0 * rrRIm * dRIm) / dqR
-                var dsRIm = (2.0 * rrRIm * dRRe - 2.0 * rrRRe * dRIm) / dqR
-                val tRRe = 1.0 + dsRRe
-                val magR = hypot(tRRe, dsRIm)
-                if (magR > cap) {
-                    val sc = cap / magR
-                    dsRRe = tRRe * sc - 1.0
-                    dsRIm *= sc
+                val baffleShadow = if (useSideBaffle) {
+                    1.0 - 0.10 * sinAzX2 * smoothStep(850.0, 2100.0, f)
+                } else {
+                    1.0
                 }
-                val hfW = smoothStep(500.0, 1100.0, f)
-                val mRe = 0.5 * (dsLRe + dsRRe)
-                val mIm = 0.5 * (dsLIm + dsRIm)
-                sdReL[k] = mRe + hfW * (dsLRe - mRe)
-                sdImL[k] = mIm + hfW * (dsLIm - mIm)
-                sdReR[k] = mRe + hfW * (dsRRe - mRe)
-                sdImR[k] = mIm + hfW * (dsRIm - mIm)
+                val hrX = (1.0 + alX * x2) * invDd
+                val hiX = (alX * x - x) * invDd
+                val csX = cos(w * (tX + calO))
+                val snX = -sin(w * (tX + calO))
+                val hXr = gX * baffleShadow * (hrX * csX - hiX * snX)
+                val hXi = gX * baffleShadow * (hrX * snX + hiX * csX)
+
+                val q = hDr * hDr + hDi * hDi + 1e-18
+                val rRe = (hXr * hDr + hXi * hDi) / q
+                val rIm = (hXi * hDr - hXr * hDi) / q
+                val aRe = 0.5 * (1.0 - rRe)
+                val aIm = -0.5 * rIm
+                val a2 = aRe * aRe + aIm * aIm
+
+                val wLoIn = smoothStep(245.0, 390.0, f)
+                val wHiOut = smoothStep(fHiS, fHiE, f)
+                val wSep = caus * wLoIn * (1.0 - wHiOut) * sepTrackBoost
+                val wReg = (0.0020 * wSep + regLo * (1.0 - smoothStep(230.0, 660.0, f))) * regTrackScale +
+                    0.24 * (1.0 - wLoIn) + 0.72 * wHiOut
+                val wCol = 0.009 * wSep + 0.85 * smoothStep(1750.0, 2220.0, f)
+                val mAk = mult * ((wSep + wCol) * a2 + wReg)
+                val mBr = mult * wSep * (aRe * rRe + aIm * rIm)
+                val mBi = mult * wSep * (aRe * rIm - aIm * rRe)
+
+                var idx = 0
+                for (n in 0 until kTaps) {
+                    val cs = cosT[idx]
+                    val sn = sinT[idx]
+                    rAuto[n] += mAk * cs
+                    pCross[n] += mBr * cs - mBi * sn
+                    idx = (idx + k) and 255
+                }
             }
+            for (n in 0 until kTaps) {
+                rAuto[n] *= invM
+                pCross[n] *= invM
+            }
+            var e = if (rAuto[0] > 1e-12) rAuto[0] else 1e-12
+            val hTmp = sdHTmp
+            hTmp[0] = pCross[0] / e
+            aVec[0] = 1.0
+            for (ord in 1 until kTaps) {
+                var num = 0.0
+                for (j in 0 until ord) num += aVec[j] * rAuto[ord - j]
+                val km = (-num / e).coerceIn(-0.999, 0.999)
+                aNew[0] = 1.0
+                for (j in 1 until ord) aNew[j] = aVec[j] + km * aVec[ord - j]
+                aNew[ord] = km
+                for (j in 0..ord) aVec[j] = aNew[j]
+                e *= (1.0 - km * km)
+                if (e < 1e-12) e = 1e-12
+                var err = pCross[ord]
+                for (j in 0 until ord) err -= hTmp[j] * rAuto[ord - j]
+                val hm = err / e
+                for (j in 0 until ord) hTmp[j] += hm * aVec[ord - j]
+                hTmp[ord] = hm
+            }
+            for (n in 0 until kTaps) outH[n] = hTmp[n].toFloat()
         }
 
-        val invM = 1.0 / m
-        val taperLen = if (kTaps > 64) 24 else 12
-        val taperStart = kTaps - taperLen
         sdSym = isSym
-        for (n in 0 until kTaps) {
-            val nyq = if ((n and 1) == 0) 1.0 else -1.0
-            var sL = sdReL[0] + nyq * sdReL[halfM]
-            var sR = if (isSym) 0.0 else (sdReR[0] + nyq * sdReR[halfM])
-            val wB = twoPi * n * invM
-            for (k in 1 until halfM) {
-                val ang = wB * k
-                val cs = cos(ang); val sn = sin(ang)
-                sL += 2.0 * (sdReL[k] * cs - sdImL[k] * sn)
-                if (!isSym) sR += 2.0 * (sdReR[k] * cs - sdImR[k] * sn)
-            }
-            val win = if (n < taperStart) 1.0 else 0.5 + 0.5 * cos(PI * (n - taperStart) / taperLen)
-            sdHL[n] = (sL * invM * win).toFloat()
-            sdHR[n] = if (isSym) sdHL[n] else (sR * invM * win).toFloat()
+        solveChan(al00, g00, t00, al01, g01, t01, az1, calOffL, causalL, sdHL)
+        if (isSym) {
+            sdHL.copyInto(sdHR, 0, 0, kTaps)
+        } else {
+            solveChan(al11, g11, t11, al10, g10, t10, az0, calOffR, causalR, sdHR)
         }
         sdD = d; sdHx = hx; sdSpk = spkHalf; sdCal = calOffS
         sdLand = if (isLand) 1 else 0
         sdS8uCal = if (s8uCal) 1 else 0
+        sdLive = if (liveTracked) 1 else 0
     }
 
     override fun process(frame: DspFrame) {
@@ -1398,11 +1417,13 @@ class Spatial : DspStage {
             }
             val landI = if (isLand) 1 else 0
             val s8uI = if (s8uCal) 1 else 0
+            val liveTracked = frame.liveHeadActive && frame.liveFaceDetected
+            val liveI = if (liveTracked) 1 else 0
             if (sdD < 0.0 || abs(d - sdD) > 0.005 || abs(hxEff - sdHx) > 0.002 ||
                 abs(spk - sdSpk) > 0.002 || abs(calOffS - sdCal) > 2e-6 ||
-                landI != sdLand || s8uI != sdS8uCal
+                landI != sdLand || s8uI != sdS8uCal || liveI != sdLive
             ) {
-                rebuildXtcStereoDipole(d, hxEff, spk, calOffS, isLand, s8uCal)
+                rebuildXtcStereoDipole(d, hxEff, spk, calOffS, isLand, s8uCal, liveTracked)
             }
 
             val sw = sdW
@@ -1442,8 +1463,8 @@ class Spatial : DspStage {
             val hiHeadScale = if (hasExplicitHx) 1.0 + 0.65 * smoothStep(0.03, 0.14, abs(hxRaw)) else 1.0
             val hiProj = 1.55 * hiHeadScale * effXtcMix * sfxCrackBoost * sdVocScale * hiFade * xtcPresAirLp2
 
-            val ildMulL = if (hasExplicitHx) frame.xtcIldLoL else if (abs(frame.xtcIldL - frame.xtcIldR) > 0.01) frame.xtcIldL else 1.0
-            val ildMulR = if (hasExplicitHx) frame.xtcIldLoR else if (abs(frame.xtcIldL - frame.xtcIldR) > 0.01) frame.xtcIldR else 1.0
+            val ildMulL = if (!hasExplicitHx && abs(frame.xtcIldL - frame.xtcIldR) > 0.01) frame.xtcIldL else 1.0
+            val ildMulR = if (!hasExplicitHx && abs(frame.xtcIldL - frame.xtcIldR) > 0.01) frame.xtcIldR else 1.0
             val rawXtcL = sdDrive * convL * ildMulL + hiProj * frame.xtcIldHiL
             val rawXtcR = -sdDrive * convR * ildMulR - hiProj * frame.xtcIldHiR
             val xtcPeak = max(abs(rawXtcL), abs(rawXtcR))

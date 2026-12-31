@@ -101,6 +101,8 @@ class AuraNativeDspProcessor(
         val roomEqBandsRightDb: List<Float>? = null,
         val roomLrGainTrimDb: Float = 0f,
         val roomLrDelayMicros: Float = 0f,
+        val roomPhaseFirLeft: List<Float> = emptyList(),
+        val roomPhaseFirRight: List<Float> = emptyList(),
         val surfaceMode: com.example.data.AuraSurfaceMode = com.example.data.AuraSurfaceMode.NEUTRAL,
         val neuralBassDepth: Float = 1.00f,
         val neuralVoiceRemix: Float = 1.00f,
@@ -113,10 +115,20 @@ class AuraNativeDspProcessor(
                 isLandscape: Boolean,
                 volumeDb: Float,
                 liveHeadPose: LiveHeadPose? = null,
+                detectedAutoSurface: com.example.data.AuraSurfaceMode = com.example.data.AuraSurfaceMode.NEUTRAL,
             ): DspConfig {
                 val useLivePose = settings.liveHeadTrackingEnabled &&
                     liveHeadPose?.active == true &&
                     !isExternalOutput
+                val resolvedSurface = if (settings.surfaceMode == com.example.data.AuraSurfaceMode.AUTO) {
+                    if (detectedAutoSurface == com.example.data.AuraSurfaceMode.AUTO) {
+                        com.example.data.AuraSurfaceMode.NEUTRAL
+                    } else {
+                        detectedAutoSurface
+                    }
+                } else {
+                    settings.surfaceMode
+                }
                 return DspConfig(
                     enabled = settings.enabled,
                     calMode = settings.calMode,
@@ -162,8 +174,10 @@ class AuraNativeDspProcessor(
                     roomEqBandsRightDb = settings.roomEqBandsRightDb,
                     roomLrGainTrimDb = settings.roomLrGainTrimDb,
                     roomLrDelayMicros = settings.roomLrDelayMicros,
+                    roomPhaseFirLeft = settings.roomPhaseFirLeft,
+                    roomPhaseFirRight = settings.roomPhaseFirRight,
                     roomEqEnabled = settings.roomEqEnabled,
-                    surfaceMode = settings.surfaceMode,
+                    surfaceMode = resolvedSurface,
                     sceneRespiration = settings.sceneRespiration,
                     liveHeadActive = useLivePose,
                     liveFaceDetected = if (useLivePose) liveHeadPose.faceDetected else true,
@@ -340,6 +354,7 @@ class AuraNativeDspProcessor(
             lrGainTrimDb = cfg.roomLrGainTrimDb,
             lrDelayMicros = cfg.roomLrDelayMicros,
         )
+        chain.limiter.configureRoomPhaseFir(cfg.roomPhaseFirLeft, cfg.roomPhaseFirRight)
         chain.limiter.configureSurfaceMode(cfg.surfaceMode)
         val outCh = if (channelCount >= 2) 2 else 1
         return if (outCh == inputAudioFormat.channelCount && outEncoding == inputAudioFormat.encoding) {
@@ -407,6 +422,7 @@ class AuraNativeDspProcessor(
             lrGainTrimDb = cfg.roomLrGainTrimDb,
             lrDelayMicros = cfg.roomLrDelayMicros,
         )
+        chain.limiter.configureRoomPhaseFir(cfg.roomPhaseFirLeft, cfg.roomPhaseFirRight)
         chain.limiter.configureSurfaceMode(cfg.surfaceMode)
 
         val inBytesPerSample = when (encoding) {
