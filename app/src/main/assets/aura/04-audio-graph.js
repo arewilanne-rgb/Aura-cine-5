@@ -721,7 +721,7 @@
 
   function advancedSelected() {
     var s = settings;
-    return !s.blocked && !!(s.test || s.on && (s.cinema || !s.external && s.landscape && s.space === "aura"));
+    return !s.blocked && !!s.test;
   }
 
   /* Pico face detector and cascade.

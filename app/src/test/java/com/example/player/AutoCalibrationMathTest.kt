@@ -398,6 +398,20 @@ class AutoCalibrationMathTest {
             "Internal mono mic must attenuate 10.5 kHz boost vs full-band mode (mono=${monoRes.roomEqBandsDb[8]}, ref=${refRes.roomEqBandsDb[8]})",
             abs(monoRes.roomEqBandsDb[8]) < abs(refRes.roomEqBandsDb[8]) * 0.5f,
         )
+        assertTrue(
+            "Internal mono mic must bypass 64-tap excess-phase FIR to avoid chassis comb-filter smear",
+            monoRes.roomPhaseFirLeft.isEmpty() && monoRes.roomPhaseFirRight.isEmpty(),
+        )
+        assertTrue(
+            "Internal mono mic must compensate near-field DRR bias and keep room <= 0.46 (got ${monoRes.recommendedRoom})",
+            monoRes.recommendedRoom in 0.22f..0.46f,
+        )
+        for (b in 4..6) {
+            assertTrue(
+                "Internal mono mic must never scoop vocal presence band $b (got ${monoRes.roomEqBandsDb[b]} dB)",
+                monoRes.roomEqBandsDb[b] >= -0.401f,
+            )
+        }
     }
 
     @Test

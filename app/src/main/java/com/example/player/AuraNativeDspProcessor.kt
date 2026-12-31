@@ -543,7 +543,7 @@ class AuraNativeDspProcessor(
                 if (isExternalEffective) 1.20 else if (cfg.isLandscape) 1.30 else 1.15
             }
             AuraSpaceMode.AURA -> if (isNextOrCustom) {
-                if (isExternalEffective) 1.28 else if (cfg.isLandscape) 1.46 else 1.24
+                if (isExternalEffective) 1.28 else if (cfg.isLandscape) 1.34 else 1.20
             } else {
                 if (isExternalEffective) 1.15 else if (cfg.isLandscape) 1.24 else 1.12
             }
@@ -558,18 +558,19 @@ class AuraNativeDspProcessor(
         val roomMix = if (cfg.space == AuraSpaceMode.STEREO) {
             lk.stereoRoomFloor
         } else {
-            (0.05 + 0.16 * cfg.room.toDouble()) * (if (cfg.cinema) 1.24 else 1.0) *
+            val auraRoomTrim = if (isNextOrCustom && !isExternalEffective && cfg.space == AuraSpaceMode.AURA) 0.72 else 1.0
+            (0.05 + 0.16 * cfg.room.toDouble()) * auraRoomTrim * (if (cfg.cinema) 1.24 else 1.0) *
                 modeProfile.roomModeScale * lk.roomMul * (0.80 + 0.20 * tuneGainFactor) * sysCompatAmbMul
         }
         val rearMix = if (isNextOrCustom && cfg.space != AuraSpaceMode.STEREO) {
             (0.16 + 0.26 * cfg.immersion.toDouble()) * lk.roomMul *
-                (if (cfg.space == AuraSpaceMode.AURA) 1.18 else 1.0) * tuneGainFactor * sysCompatAmbMul
+                (if (cfg.space == AuraSpaceMode.AURA) 0.92 else 1.0) * tuneGainFactor * sysCompatAmbMul
         } else {
             0.0
         }
         val domeMix = if (isNextOrCustom && cfg.heightSound && cfg.space != AuraSpaceMode.STEREO) {
             (0.14 + 0.24 * cfg.immersion.toDouble()) *
-                (if (cfg.space == AuraSpaceMode.AURA) 1.18 else 1.0) * tuneGainFactor
+                (if (cfg.space == AuraSpaceMode.AURA) 0.94 else 1.0) * tuneGainFactor
         } else {
             0.0
         }
@@ -641,7 +642,7 @@ class AuraNativeDspProcessor(
         val xtcMix = if (xtcActive) {
             val portraitGuard = if (cfg.isLandscape) 1.0 else 0.56
             val rawXtc = (0.38 + 0.24 * cfg.immersion.toDouble()) * portraitGuard *
-                (if (cfg.space == AuraSpaceMode.AURA) 1.16 else 0.96) * (0.80 + 0.20 * tuneGainFactor)
+                (if (cfg.space == AuraSpaceMode.AURA) 1.06 else 0.96) * (0.80 + 0.20 * tuneGainFactor)
             rawXtc.coerceIn(0.0, l5.XTC_RAW_MIX_CAP) * sysCompatXtcMul
         } else {
             0.0

@@ -670,15 +670,23 @@ class AcousticRoomCalibrator {
             }
 
             // 3. Map measured Direct-to-Reverberant Ratio (DRR) to optimal Aura `room` level
-            // High DRR (> 15 dB) = dry/damped room -> open room (0.64..0.72)
+            // High DRR (> 15 dB) = dry/damped room -> open room (0.64..0.72 on calibrated reference mic)
             // Low DRR (< 5 dB) = live/echoey room -> restrain artificial room (0.24..0.36)
+            // Note: Built-in tablet mic sits ~5 cm from the drivers (near-field), inflating raw DRR by ~6.5 dB
+            // vs the 55 cm listening seat; compensate near-field bias and keep recommendedRoom tight (<= 0.46)
+            // so auto-calibration never washes out direct focus with cavernous ambience.
             val avgDrrDb = (0.30 * stL.drrDb + 0.30 * stR.drrDb + 0.40 * stStereo.drrDb)
-            val dryFactor = ((avgDrrDb - 3.0) / 15.0).coerceIn(0.0, 1.0)
-            val recommendedRoom = (0.24 + 0.48 * dryFactor).toFloat().coerceIn(0.22f, 0.74f)
+            val effDrrDb = if (internalMonoMic) (avgDrrDb - 6.5) else avgDrrDb
+            val dryFactor = ((effDrrDb - 3.0) / 15.0).coerceIn(0.0, 1.0)
+            val recommendedRoom = if (internalMonoMic) {
+                (0.24 + 0.22 * dryFactor).toFloat().coerceIn(0.22f, 0.46f)
+            } else {
+                (0.24 + 0.48 * dryFactor).toFloat().coerceIn(0.22f, 0.74f)
+            }
 
             val roomDesc = when {
-                avgDrrDb >= 13.5 -> "Pièce feutrée / absorbante"
-                avgDrrDb >= 8.0 -> "Pièce équilibrée"
+                effDrrDb >= 13.5 -> "Pièce feutrée / absorbante"
+                effDrrDb >= 8.0 -> "Pièce équilibrée"
                 else -> "Pièce réverbérante"
             }
 
@@ -708,13 +716,14 @@ class AcousticRoomCalibrator {
 
             // 5. Extract zero-fatigue 9-band Room Auto-EQ (125..10 500 Hz) with 1/3-octave smoothing.
             // Normalized against the exact auto-correlation spectrum of the log chirp so 0 dB tilt error.
-            // With an off-axis internal mono tablet mic, attenuate >1 kHz weighting so voice timbre stays neutral.
+            // With an off-axis built-in tablet mic, damp 125 Hz driver roll-off boost and protect vocal
+            // presence (1.3-4 kHz) from being pulled negative by chassis conduction peaks or zero-mean shift.
             val bandWeights9 = if (internalMonoMic) {
-                doubleArrayOf(1.0, 1.0, 1.0, 1.0, 0.70, 0.45, 0.25, 0.20, 0.15)
+                doubleArrayOf(0.55, 0.85, 0.90, 0.80, 0.45, 0.35, 0.25, 0.18, 0.12)
             } else {
                 null
             }
-            val roomEqBands = extractRoomEqBands9(
+            val rawRoomEqBands = extractRoomEqBands9(
                 irL = irL,
                 peakL = stL.peakIndex,
                 irR = irR,
@@ -725,6 +734,23 @@ class AcousticRoomCalibrator {
                 sampleRate = sampleRate,
                 bandWeights = bandWeights9,
             )
+            val roomEqBands = if (internalMonoMic && rawRoomEqBands.size == 9) {
+                val vocAnchor = (rawRoomEqBands[4] + rawRoomEqBands[5] + rawRoomEqBands[6]) / 3.0f
+                val vocRestore = if (vocAnchor < 0f) -vocAnchor else 0f
+                List(9) { b ->
+                    val w = bandWeights9!![b].toFloat()
+                    val shifted = rawRoomEqBands[b] + vocRestore * w
+                    val clamped = when (b) {
+                        0 -> shifted.coerceIn(-2.5f, 0.6f)      // 125 Hz: tame boom, never boost roll-off mud
+                        1, 2, 3 -> shifted.coerceIn(-2.8f, 0.8f) // 220..720 Hz: clean chassis/desk resonances
+                        4, 5, 6 -> shifted.coerceIn(-0.4f, 0.8f) // 1.3..4 kHz: zero vocal presence scoop
+                        else -> shifted.coerceIn(-0.4f, 0.5f)    // 6.8..10.5 kHz: neutral air, no harshness
+                    }
+                    (kotlin.math.round(clamped * 10.0) / 10.0).toFloat()
+                }
+            } else {
+                rawRoomEqBands
+            }
 
             // 5b. Independent L/R asymmetric Room Auto-EQ, gain trim (+/-2 dB), and micro-delay (+/-1.5 ms)
             // Strictly disabled on the off-center built-in mono tablet mic (forces symmetric EQ & 0 Haas shift).
@@ -762,11 +788,13 @@ class AcousticRoomCalibrator {
             if (asymAllowed) {
                 roomPhaseFirLeft = extractRoomPhaseFir64(irL, stL.peakIndex, sampleRate, maxBandHz = 6200.0)
                 roomPhaseFirRight = extractRoomPhaseFir64(irR, stR.peakIndex, sampleRate, maxBandHz = 6200.0)
-            } else if (avgSnrDb >= MIN_VALID_SNR_DB) {
+            } else if (!internalMonoMic && avgSnrDb >= MIN_VALID_SNR_DB) {
                 val symFir = extractRoomPhaseFir64(irStereo, stStereo.peakIndex, sampleRate, maxBandHz = 2600.0)
                 roomPhaseFirLeft = symFir
                 roomPhaseFirRight = symFir
             } else {
+                // Built-in off-center chassis mic records a fake L+R comb-filter delay (~0.4-0.9 ms) that does
+                // not exist at the centered listening position; never invert it into an excess-phase FIR.
                 roomPhaseFirLeft = emptyList()
                 roomPhaseFirRight = emptyList()
             }
