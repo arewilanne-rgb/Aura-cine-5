@@ -725,4 +725,82 @@ class SpatialAndHrirTest {
         assertEquals("Discrete 5.1 LFE must have ZERO leak into Spatial (XTC/ER/FDN/Rear/Dome)", 0.0, maxSpatial, 1e-12)
         assertTrue("Discrete 5.1 LFE must deliver active sub-bass on SubBass (subEnergy=$subEnergy)", subEnergy > 15.0)
     }
+
+    @Test
+    fun stftPrimaryAmbientHermitianDiscriminatesItdAndProtectsVoicesAndHeadphones() {
+        val sampleRate = 48000.0
+        val total = 48000 // 1.0 s
+
+        fun runCase(useCovPae: Boolean, lBuf: DoubleArray, rBuf: DoubleArray): Triple<Double, Double, Double> {
+            val stft = StftDialogueAnalyzer()
+            stft.prepare(sampleRate)
+            for (n in 0 until total) {
+                stft.pushSample(
+                    rawL = lBuf[n],
+                    rawR = rBuf[n],
+                    effPlaneSep = 1.0,
+                    effAmb = 1.0,
+                    voiceSetting = 0.65,
+                    prevVocGateSmooth = stft.stftVocGate,
+                    reducedCpuTier = false,
+                    sidechainOnly = true,
+                    useCovPae = useCovPae,
+                )
+            }
+            return Triple(stft.stftCohObj, stft.stftVocGate, stft.stftCoherence)
+        }
+
+        // 1. Coherent panned object with 0.4 ms ITD (19 samples delay)
+        val itdL = DoubleArray(total)
+        val itdR = DoubleArray(total)
+        val src = DoubleArray(total) { n ->
+            val t = n / sampleRate
+            0.14 * (sin(2.0 * PI * 720.0 * t) + 0.7 * sin(2.0 * PI * 1440.0 * t) + 0.5 * sin(2.0 * PI * 2880.0 * t))
+        }
+        for (n in 0 until total) {
+            itdL[n] = src[n]
+            itdR[n] = if (n >= 19) 0.55 * src[n - 19] else 0.0
+        }
+        val (itdCohObjSpk, _, _) = runCase(useCovPae = true, itdL, itdR)
+        val (itdCohObjHp, _, _) = runCase(useCovPae = false, itdL, itdR)
+        assertTrue("ITD 0.4ms panned object must classify as coherent Primary (stftCohObj=$itdCohObjSpk)", itdCohObjSpk > 0.70)
+        assertEquals("Headphones (useCovPae=false) must strictly bypass stftCohObj", 0.0, itdCohObjHp, 0.0)
+
+        // 2. Stationary uncorrelated diffuse pink-like noise
+        val difL = DoubleArray(total)
+        val difR = DoubleArray(total)
+        var seed = 1337L
+        fun rnd(): Double {
+            seed = (seed * 1664525L + 1013904223L) and 0xffffffffL
+            return (seed.toDouble() / 0xffffffffL.toDouble()) * 2.0 - 1.0
+        }
+        var bL = 0.0; var bR = 0.0
+        for (n in 0 until total) {
+            bL = 0.85 * bL + 0.15 * rnd()
+            bR = 0.85 * bR + 0.15 * rnd()
+            difL[n] = 0.22 * bL
+            difR[n] = 0.22 * bR
+        }
+        val (difCohObj, _, _) = runCase(useCovPae = true, difL, difR)
+        assertTrue("Stationary diffuse tail must keep low stftCohObj (got $difCohObj)", difCohObj < 0.20)
+
+        // 3. Centered voice + diffuse stereo bed: vocal gate & coherence must be 0.00 drift bit-identical,
+        //    and centered voice must NOT falsely trigger lateral cohObj suppression on the diffuse bed.
+        val vmL = DoubleArray(total)
+        val vmR = DoubleArray(total)
+        for (n in 0 until total) {
+            val t = n / sampleRate
+            val syll = 0.5 + 0.5 * sin(2.0 * PI * 4.2 * t)
+            val v = 0.14 * syll * (sin(2.0 * PI * 180.0 * t) + 0.8 * sin(2.0 * PI * 540.0 * t) +
+                0.65 * sin(2.0 * PI * 1450.0 * t) + 0.45 * sin(2.0 * PI * 2650.0 * t))
+            vmL[n] = v + 0.45 * difL[n]
+            vmR[n] = v + 0.45 * difR[n]
+        }
+        val (vmCohObj, vmVocSpk, vmCohSpk) = runCase(useCovPae = true, vmL, vmR)
+        val (_, vmVocHp, vmCohHp) = runCase(useCovPae = false, vmL, vmR)
+        assertEquals("stftVocGate must have 0.0 drift when useCovPae is enabled", vmVocHp, vmVocSpk, 0.0)
+        assertEquals("stftCoherence must have 0.0 drift when useCovPae is enabled", vmCohHp, vmCohSpk, 0.0)
+        assertTrue("Centered voice over diffuse bed must keep stftCohObj low ($vmCohObj) so background stays natural", vmCohObj < 0.25)
+    }
 }
+

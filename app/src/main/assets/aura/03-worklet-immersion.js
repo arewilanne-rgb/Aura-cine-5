@@ -1078,6 +1078,7 @@ const aCoh=this.aCoh,bCoh=1-aCoh,aFlM=this.aFlM,bFlM=1-aFlM,flRise=this.flRise,a
 let eVocLo120=1e-20,eVocMid500=1e-20,eVocBodyC=1e-20,eVocPresC=1e-20,eUp=1e-20,eVocTot=1e-20,eTot=1e-20,eL=1e-20,eR=1e-20,eMidU=1e-20,eDiffU=1e-20,eSideU=1e-20,eElevA=1e-20,eVoc=1e-20,eVocFl=1e-20,eFormant=1e-20,eNoiseHi=1e-20,vocBinMax=0,vocBinSum=1e-20,vocBinCnt=0,eMidVocSal=1e-20,eDiffVocSal=1e-20,eHarsh=1e-20,eSib=1e-20,eChas=1e-20,eDet=1e-20,originalStage=0,tailDiffuse=0,speechPriorSum=0,speechPriorW=1e-12,eOrchBody=1e-20,eOrchUpper=1e-20,orchTop1=0,orchTop2=0,nsEMid=1e-20,nsEDiff=1e-20,nsSubE=1e-20,nsHiE=1e-20,nsTonalPeak=0,nsTonalSum=1e-20,nsTonalCnt=0,eResL=1e-20,eResR=1e-20,eR0L=1e-20,eR0R=1e-20,eR1L=1e-20,eR1R=1e-20,eR2L=1e-20,eR2R=1e-20,eCohObj=1e-20,eDiffObj=1e-20;
 const kLo=this.kLo,kHi=this.kHi,binHz=this.fs/N,f0Now=this.ptF0Hz,hasF0=f0Now>=68&&f0Now<=450,spkChg=this.speakerChange;
 const s8P1=this._s8u,useCovPae=isNextOrCustHop&&!this.heritage&&this.spkMix>.5&&s8P1.psi!==null,s8Psi=s8P1.psi;
+const aPsiFast=useCovPae?(1-Math.exp(-this.hopS/.015)):1,aPsiSlow=useCovPae?(1-Math.exp(-this.hopS/.055)):1;
 for(let k=1;k<H;k++){
 const kn=N-k,zr=re[k],zi=im[k],nr=re[kn],ni=im[kn];
 const xlr=.5*(zr+nr),xli=.5*(zi-ni),xrr=.5*(zi+ni),xri=.5*(nr-zr);
@@ -1102,9 +1103,13 @@ if(isNextOrCustHop){
 let psiK=af;
 if(useCovPae){
 // Décomposition PAE par valeurs propres de la matrice de covariance hermitienne 2x2 (Avendano-Jot / Goodwin / DirAC) :
-// Psi_k = 2*lambda_min / tr(R) = 1 - sqrt((P_LL-P_RR)^2 + 4|P_LR|^2)/(P_LL+P_RR)
+// Psi_inst,k = 2*lambda_min / tr(R) = 1 - sqrt((P_LL-P_RR)^2 + 4|P_LR|^2)/(P_LL+P_RR)
+// Lissage temporel adaptatif sans biais : symétrique doux (~55 ms) en queue diffuse, descente rapide (~15 ms) sur attaque cohérente.
 const dpLR=pll-prr,eigDiff=Math.sqrt(dpLR*dpLR+4*(plr*plr+pli*pli));
-psiK=1-Math.min(1,eigDiff/(pll+prr+1e-20));
+const psiInst=1-Math.min(1,eigDiff/(pll+prr+1e-20));
+const psiPrev=s8Psi[k],psiDrop=psiPrev-psiInst;
+const psiAtkW=(psiDrop>.16&&psiInst<.48)?Math.min(1,(psiDrop-.16)/.24):0;
+psiK=psiPrev+(aPsiSlow+psiAtkW*(aPsiFast-aPsiSlow))*(psiInst-psiPrev);
 s8Psi[k]=psiK;
 }
 const rl2=rlr*rlr+rli*rli,rr2=rrr*rrr+rri*rri,fkR=k*binHz,dirW=useCovPae?(1-psiK):(1-af);
@@ -1920,7 +1925,7 @@ const vocPanP2=nextSpkP2?(this.panAbs*this.ss(.10,.42,Math.max(dlgAny,this.stemV
 const panSideMinP2=nextSpkP2?(.58*(1-this.ss(.10,.38,Math.max(dlgAny,this.stemVoice*(1-this.singScore))))):0;
 const loudTailG=(isNext&&!this.heritage&&spk>.5)?this.ss(-40+6*dlgAny,-29+5*dlgAny,totDb):1;
 const domeHorizNotch=nextSpkP2?(.10*Math.min(1,this.gDome*3.2)*(1-dlgAny)):0;
-const s8Psi2=nextSpkP2?this._s8u.psi:null;
+const s8Psi2=nextSpkP2?this._s8u.psi:null,kPsiLo=Math.max(kLo,Math.round(250/(this.fs/N)));
 for(let k=1;k<H;k++){
 const kn=N-k,cr=cRe[k],ci=cIm[k],rlr=rlRe[k],rli=rlIm[k],rrr=rrRe[k],rri=rrIm[k],af=aFr[k],pf=1-af;
 let ylr,yli,yrr,yri;
@@ -2042,7 +2047,8 @@ const sBarkKeep=isNext?(1-(!this.heritage&&spk>.5?.14:.16)*bDkAmb*vocMaskK):1;
 const aBarkKeep=isNext?(1-(!this.heritage&&spk>.5?.16:.18)*bDkAmb*vocMaskK):1;
 const lowMidDeCong=isNext?(1-.08*dlgAny*wLowMid[k]):1;
 const dlgSideKeep=(isNext&&!this.heritage&&spk>.5)?(1+sideHeadroom*actD*immC*loudTailG*dlgAny*(.48-.44*vocMaskK)*(1-.70*spK*vocMaskK)*(1-.85*calmBed)):1;
-const afSide=s8Psi2?(.85*af+.15*s8Psi2[k]):af,pfSide=1-afSide;
+const psiSmK=(s8Psi2&&k>=kPsiLo)?((k>kPsiLo&&k<H-1)?(.2*s8Psi2[k-1]+.6*s8Psi2[k]+.2*s8Psi2[k+1]):s8Psi2[k]):af;
+const afSide=s8Psi2?(.85*af+.15*psiSmK):af,pfSide=1-afSide;
 let gRemSide=(pfSide*gp*sBarkKeep*gSideP+afSide*ga*aBarkKeep*gSideA)*dlgSideKeep*lowMidDeCong*(1+(respSideMul-1)*(1-.52*vSideLk))*offPanLift*irmSideBleedCut*(1+(this.heritage?.44:.28)*irmX+(this.heritage?.38:.16)*irmM)*bassSideMul;
 if(isNext&&this.tailDamping>0&&gRemSide>1){
 const keep=1-(1-1/gRemSide)*tailLateCut*this.tailDamping*af*(1-spK);
@@ -2070,7 +2076,7 @@ if(nsIrmOn){
 let ambR=0,ambI=0,basR=0,basI=0;
 const wAmbRaw=baK+.30*bmK*(1-d20Free)-.85*bvK-.55*bxK;
 if(wAmbRaw>0){
-const diffAfMul=s8Psi2?(.08+.92*s8Psi2[k]):1;
+const diffAfMul=(s8Psi2&&k>=kPsiLo)?(.08+.92*((k>kPsiLo&&k<H-1)?(.2*s8Psi2[k-1]+.6*s8Psi2[k]+.2*s8Psi2[k+1]):s8Psi2[k])):1;
 const wAmbSpec=wAmbRaw*diffAfMul*(1-Math.min(1,spK*wVoc[k]*1.6))*nsAmbKeep*auxSideBase*(1-P.wsDlgMask*vBinLock);
 ambR=.5*(rlr-rrr)*wAmbSpec;ambI=.5*(rli-rri)*wAmbSpec;
 }

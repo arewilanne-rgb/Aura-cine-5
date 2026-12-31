@@ -967,7 +967,7 @@ class Spatial : DspStage {
             val trDriveD = ((frame.impactBoost - 1.0) * 2.2).coerceIn(0.0, 1.0)
             val trLockD = if (spkNext) (1.0 - 0.60 * trDriveD) else 1.0
             val cohDiffuseD = if (spkNext) {
-                (1.0 - 0.55 * ((frame.stftCoherence - 0.35).coerceAtLeast(0.0) / 0.65) * (1.0 - 0.55 * frame.stemAmb)).coerceIn(0.32, 1.0)
+                (1.0 - 0.72 * frame.stftCohObj * (1.0 - 0.55 * frame.stemAmb)).coerceIn(0.28, 1.0)
             } else {
                 1.0
             }
@@ -1258,8 +1258,8 @@ class Spatial : DspStage {
         val trDriveF = ((frame.impactBoost - 1.0) * 2.2).coerceIn(0.0, 1.0)
         val trLockF = if (spkNext) (1.0 - 0.62 * trDriveF) else 1.0
         val cohDiffuseF = if (spkNext) {
-            (1.0 - 0.55 * ((frame.stftCoherence - 0.35).coerceAtLeast(0.0) / 0.65) *
-                (1.0 - 0.60 * max(frame.musicPureScore, max(frame.stemAmb, frame.stemAmbDiffSimult)))).coerceIn(0.28, 1.0)
+            (1.0 - 0.74 * frame.stftCohObj *
+                (1.0 - 0.55 * max(frame.musicPureScore, max(frame.stemAmb, frame.stemAmbDiffSimult)))).coerceIn(0.26, 1.0)
         } else {
             1.0
         }

@@ -49,6 +49,8 @@ class StftDialogueAnalyzer {
     private var stftFlC = DoubleArray(256) { 1.0 }
     private var stftSpC = DoubleArray(256)
     private var stftSpCs = DoubleArray(256)
+    private var stftPsi = DoubleArray(256)
+    private var stftPsiSm = DoubleArray(256)
     private var stftWVoc = DoubleArray(256)
     private var stftBarkLo = IntArray(256) { -1 }
     private var stftBarkHi = IntArray(256) { -1 }
@@ -118,6 +120,9 @@ class StftDialogueAnalyzer {
     private var stftABarkUp = 0.18
     private var stftABarkDn = 0.024
     private var speakerDecay = 0.92
+    private var aPsiFast = 0.45
+    private var aPsiSlow = 0.16
+    private var aCohObj = 0.55
 
     var stftVocGate: Double = 0.0
         private set
@@ -126,6 +131,8 @@ class StftDialogueAnalyzer {
     var stftHarmonicity: Double = 0.0
         private set
     var stftCoherence: Double = 1.0
+        private set
+    var stftCohObj: Double = 0.0
         private set
     var speakerChangeScore: Double = 0.0
         private set
@@ -202,6 +209,8 @@ class StftDialogueAnalyzer {
             stftFlC = DoubleArray(h) { 1.0 }
             stftSpC = DoubleArray(h)
             stftSpCs = DoubleArray(h)
+            stftPsi = DoubleArray(h)
+            stftPsiSm = DoubleArray(h)
             stftWVoc = DoubleArray(h)
             stftBarkLo = IntArray(h) { -1 }
             stftBarkHi = IntArray(h) { -1 }
@@ -344,6 +353,9 @@ class StftDialogueAnalyzer {
         nsEnvSlowA = 1.0 - exp(-hopS / 0.120)
         nsBandFastA = 1.0 - exp(-hopS / 0.024)
         nsBandSlowA = 1.0 - exp(-hopS / 0.240)
+        aPsiFast = 1.0 - exp(-hopS / 0.015)
+        aPsiSlow = 1.0 - exp(-hopS / 0.055)
+        aCohObj = 1.0 - exp(-hopS / 0.014)
         neuralSeparator.prepare(hopS)
         reset()
     }
@@ -358,6 +370,7 @@ class StftDialogueAnalyzer {
         nsBinTmp.fill(0.0)
         stftPll.fill(0.0); stftPrr.fill(0.0); stftPlrRe.fill(0.0); stftPlrIm.fill(0.0)
         stftPmc.fill(0.0); stftFlC.fill(1.0); stftSpC.fill(0.0); stftSpCs.fill(0.0)
+        stftPsi.fill(0.0); stftPsiSm.fill(0.0)
         eBarkC.fill(0.0); eBarkBg.fill(0.0); barkDuck.fill(0.0)
         nsBandE.fill(0.0); nsBandInPhNum.fill(0.0); nsPrevBandE.fill(0.0)
         nsBandPanNum.fill(0.0); nsBandPeak.fill(0.0); nsBandSumE.fill(0.0); nsBandCnt.fill(0)
@@ -370,6 +383,7 @@ class StftDialogueAnalyzer {
         stftCenterPurity = 1.0
         stftHarmonicity = 0.0
         stftCoherence = 1.0
+        stftCohObj = 0.0
         speakerChangeScore = 0.0
         stftSyllabicMod = 0.0
         orchSpectralComplex = 0.0
@@ -403,6 +417,7 @@ class StftDialogueAnalyzer {
         prevVocGateSmooth: Double,
         reducedCpuTier: Boolean,
         sidechainOnly: Boolean = false,
+        useCovPae: Boolean = false,
     ) {
         if (sidechainOnly) {
             inRingL[inW] = rawL.toFloat()
@@ -417,7 +432,7 @@ class StftDialogueAnalyzer {
             hopCnt++
             if (hopCnt >= vfH) {
                 hopCnt = 0
-                processHop(effPlaneSep, effAmb, voiceSetting, prevVocGateSmooth, reducedCpuTier, skipSynthesis = true)
+                processHop(effPlaneSep, effAmb, voiceSetting, prevVocGateSmooth, reducedCpuTier, skipSynthesis = true, useCovPae = useCovPae)
             }
             return
         }
@@ -431,7 +446,7 @@ class StftDialogueAnalyzer {
         hopCnt++
         if (hopCnt >= vfH) {
             hopCnt = 0
-            processHop(effPlaneSep, effAmb, voiceSetting, prevVocGateSmooth, reducedCpuTier, skipSynthesis = false)
+            processHop(effPlaneSep, effAmb, voiceSetting, prevVocGateSmooth, reducedCpuTier, skipSynthesis = false, useCovPae = useCovPae)
         }
     }
 
@@ -442,6 +457,7 @@ class StftDialogueAnalyzer {
         prevVocGateSmooth: Double,
         reducedCpuTier: Boolean,
         skipSynthesis: Boolean = false,
+        useCovPae: Boolean = false,
     ) {
         val n = vfN
         val h = vfH
@@ -514,6 +530,8 @@ class StftDialogueAnalyzer {
             var eOrchUpper = 1e-20
             var orchTop1 = 0.0
             var orchTop2 = 0.0
+            var eCohObj = 1e-20
+            var eDiffObj = 1e-20
 
             // Pass 1: Wiener coherence/balance, Bark salience, inter-channel coherence & vocal centroid
             for (k in 1 until h) {
@@ -566,6 +584,23 @@ class StftDialogueAnalyzer {
                 stftSpC[k] += (if (sp > stftSpC[k]) 0.46 else aSpRel) * (sp - stftSpC[k])
 
                 val fHz = k * binHz
+                if (useCovPae && fHz >= 250.0) {
+                    // 2x2 Hermitian covariance eigenvalue diffusivity (Avendano-Jot / DirAC), phase/ITD-invariant.
+                    // Unbiased adaptive smoother: symmetric ~55 ms on diffuse tails, fast ~15 ms on coherent attacks.
+                    val dpLR = pll - prr
+                    val eigDiff = sqrt(dpLR * dpLR + 4.0 * (plr * plr + pli * pli))
+                    val psiInst = 1.0 - min(1.0, eigDiff / (pll + prr + 1e-20))
+                    val psiPrev = stftPsi[k]
+                    val psiDrop = psiPrev - psiInst
+                    val psiAtkW = if (psiDrop > 0.16 && psiInst < 0.48) min(1.0, (psiDrop - 0.16) / 0.24) else 0.0
+                    val psiK = psiPrev + (aPsiSlow + psiAtkW * (aPsiFast - aPsiSlow)) * (psiInst - psiPrev)
+                    stftPsi[k] = psiK
+                    if (fHz <= 9000.0) {
+                        val pmRes = 0.5 * (rlr * rlr + rli * rli + rrr * rrr + rri * rri)
+                        eCohObj += pmRes * (1.0 - psiK) * smoothStep(0.18, 0.62, bal)
+                        eDiffObj += pmRes * psiK
+                    }
+                }
                 val eBin = 0.5 * (pl + pr)
                 eOrchTot += eBin
                 nsEL += pl
@@ -643,6 +678,21 @@ class StftDialogueAnalyzer {
             stftSpCs[h - 1] = stftSpC[h - 1]
             for (k in 1 until h - 1) {
                 stftSpCs[k] = 0.2 * stftSpC[k - 1] + 0.6 * stftSpC[k] + 0.2 * stftSpC[k + 1]
+            }
+            if (useCovPae) {
+                val cohObjInst = eCohObj / (eCohObj + eDiffObj + 1e-12)
+                stftCohObj += aCohObj * (cohObjInst - stftCohObj)
+                val kPsiLo = max(1, (250.0 / binHz + 0.5).toInt())
+                for (k in 0 until min(kPsiLo, h)) stftPsiSm[k] = 1.0
+                if (kPsiLo < h) {
+                    stftPsiSm[kPsiLo] = stftPsi[kPsiLo]
+                    for (k in (kPsiLo + 1) until (h - 1)) {
+                        stftPsiSm[k] = 0.2 * stftPsi[k - 1] + 0.6 * stftPsi[k] + 0.2 * stftPsi[k + 1]
+                    }
+                    if (h - 1 > kPsiLo) stftPsiSm[h - 1] = stftPsi[h - 1]
+                }
+            } else {
+                stftCohObj = 0.0
             }
 
             // F0 / Harmonicity comb estimator on centered spectrum stftPmc[k]
@@ -899,8 +949,9 @@ class StftDialogueAnalyzer {
                 val ba = nsBinA[k]
 
                 val fHz = k * binHz
+                val diffAfMul = if (useCovPae && fHz >= 250.0) (0.08 + 0.92 * stftPsiSm[k]) else 1.0
                 val wAmbSpec = if (fHz >= 150.0) {
-                    max(0.0, ba + 0.30 * bm - 0.85 * bv - 0.55 * bx) * bbGate
+                    max(0.0, ba + 0.30 * bm - 0.85 * bv - 0.55 * bx) * diffAfMul * bbGate
                 } else {
                     0.0
                 }

@@ -378,6 +378,7 @@ class DspFrame {
     var stftCenterPurity: Double = 1.0
     var stftHarmonicity: Double = 0.0
     var stftCoherence: Double = 1.0
+    var stftCohObj: Double = 0.0
     var stftSpeakerChange: Double = 0.0
     var stftSyllabicMod: Double = 0.0
     var barkSideDuckAvg: Double = 0.0
