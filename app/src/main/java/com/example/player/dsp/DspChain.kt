@@ -231,7 +231,7 @@ class DspChain {
         effAmb: Double,
         voiceSetting: Double,
         reducedCpuTier: Boolean,
-        heritageEnabled: Boolean = true,
+        heritageEnabled: Boolean = false,
     ) {
         val f = frame
         f.rawL = rawL

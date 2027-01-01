@@ -55,7 +55,7 @@ class AuraNativeDspProcessor(
     data class DspConfig(
         val enabled: Boolean = true,
         val calMode: AuraCalMode = AuraCalMode.NEXT,
-        val space: AuraSpaceMode = AuraSpaceMode.DOLBY,
+        val space: AuraSpaceMode = AuraSpaceMode.AURA,
         val voice: Float = 0.60f,
         val bass: Float = 0.55f,
         val immersion: Float = 0.50f,
@@ -107,7 +107,7 @@ class AuraNativeDspProcessor(
         val neuralBassDepth: Float = 1.00f,
         val neuralVoiceRemix: Float = 1.00f,
         val systemDspCompat: Boolean = false,
-        val heritageEnabled: Boolean = true,
+        val heritageEnabled: Boolean = false,
     ) {
         companion object {
             fun from(

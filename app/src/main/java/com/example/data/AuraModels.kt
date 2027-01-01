@@ -303,7 +303,7 @@ data class AuraUiState(
         }
 
     val isOfflineLocalPlayer: Boolean
-        get() = activeLocalVideo != null || currentHost.equals("aura.local", ignoreCase = true)
+        get() = activeLocalVideo != null
 
     val isCurrentHostBlocked: Boolean
         get() = currentHost.isNotBlank() && settings.blockedHosts.contains(currentHost)

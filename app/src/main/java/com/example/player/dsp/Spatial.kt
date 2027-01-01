@@ -203,46 +203,58 @@ class Spatial : DspStage {
     private var sdReqS8uCal = -1
     private var sdReqLive = -1
     private var sdReqRoomVer = -1
-    // Lock-free SPSC background worker for Stereo-Dipole Wiener-Hopf solver (0.00 ms audio-thread stalls)
+    // Lock-free 3-slot SPSC triple-buffered worker for Stereo-Dipole Wiener-Hopf solver (0.00 ms stalls, zero tearing)
+    private class XtcReqSlot {
+        var fs = 48000.0
+        var kTaps = 64
+        var d = 0.55
+        var hx = 0.0
+        var spk = 0.163
+        var calOffS = 0.0
+        var isLand = true
+        var s8uCal = true
+        var liveTracked = false
+        var roomVer = 0
+        var roomActive = false
+        var roomBandCount = 9
+        var resetGen = 0
+        val roomBands = DoubleArray(9)
+    }
+
+    private class XtcOutSlot {
+        val hL = FloatArray(128)
+        val hR = FloatArray(128)
+        var kTaps = 64
+        var sym = true
+        var resetGen = 0
+        var d = 0.55
+        var hx = 0.0
+        var spk = 0.163
+        var calOffS = 0.0
+        var land = 1
+        var s8u = 1
+        var live = 0
+        var roomVer = 0
+    }
+
     private val xtcWorkerRunning = AtomicBoolean(false)
     @Volatile private var xtcWorkerThread: Thread? = null
-    private val xtcReqSeq = AtomicInteger(0)
-    private val xtcDoneSeq = AtomicInteger(0)
     private val xtcResetGen = AtomicInteger(0)
-    private var xtcConsumedSeq = 0
-    @Volatile private var reqSdFs = 48000.0
-    @Volatile private var reqSdK = 64
-    @Volatile private var reqSdD = 0.55
-    @Volatile private var reqSdHx = 0.0
-    @Volatile private var reqSdSpk = 0.163
-    @Volatile private var reqSdCal = 0.0
-    @Volatile private var reqSdLand = true
-    @Volatile private var reqSdS8u = true
-    @Volatile private var reqSdLive = false
-    @Volatile private var reqSdRoomVer = 0
-    @Volatile private var reqSdRoomActive = false
-    @Volatile private var reqSdRoomBandCount = 9
-    @Volatile private var reqResetGen = 0
-    private val reqSdRoomBands = DoubleArray(9)
-    // Worker-owned scratch and output slots (pre-allocated once, zero alloc)
+    // Triple-buffer SPSC mailboxes: bit 0..1 = slot index (0..2), bit 2 = dirty flag
+    private val xtcMailboxIn = AtomicInteger(1)
+    private val xtcMailboxOut = AtomicInteger(1)
+    private val xtcReqSlots = Array(3) { XtcReqSlot() }
+    private val xtcOutSlots = Array(3) { XtcOutSlot() }
+    private var xtcAudioReqSlot = 0
+    private var xtcWorkerReqSlot = 2
+    private var xtcWorkerOutSlot = 0
+    private var xtcAudioOutSlot = 2
+    // Worker-owned scratch buffers (pre-allocated once, zero alloc)
     private val wSdReL = DoubleArray(129)
     private val wSdImL = DoubleArray(129)
     private val wSdReR = DoubleArray(129)
     private val wSdImR = DoubleArray(129)
     private val wSdHTmp = DoubleArray(128)
-    private val wSdOutL = FloatArray(128)
-    private val wSdOutR = FloatArray(128)
-    @Volatile private var wSdOutK = 64
-    @Volatile private var wSdOutSym = true
-    @Volatile private var wSdOutResetGen = 0
-    @Volatile private var wSdOutD = 0.55
-    @Volatile private var wSdOutHx = 0.0
-    @Volatile private var wSdOutSpk = 0.163
-    @Volatile private var wSdOutCal = 0.0
-    @Volatile private var wSdOutLand = 1
-    @Volatile private var wSdOutS8u = 1
-    @Volatile private var wSdOutLive = 0
-    @Volatile private var wSdOutRoomVer = 0
 
     private val sdRoomRegBands = DoubleArray(9)
     private val sdRoomFreqs9 = doubleArrayOf(125.0, 220.0, 400.0, 720.0, 1300.0, 2300.0, 4000.0, 6800.0, 10500.0)
@@ -299,6 +311,8 @@ class Spatial : DspStage {
 
     companion object {
         private const val INV_SQRT_8 = 0.35355339059327373
+        private const val XTC_SLOT_MASK = 0x3
+        private const val XTC_DIRTY_BIT = 0x4
         private val SD_COS_T = DoubleArray(256) { i -> cos(2.0 * PI * i / 256.0) }
         private val SD_SIN_T = DoubleArray(256) { i -> sin(2.0 * PI * i / 256.0) }
     }
@@ -331,7 +345,12 @@ class Spatial : DspStage {
         vocHaloHpA = 1.0 - exp(-2.0 * PI * l5.VOC_HALO_HP_HZ / fs)
         vocHaloLpA = 1.0 - exp(-2.0 * PI * l5.VOC_HALO_LP_HZ / fs)
 
-        val fdnPreLen = max(2048, (fs * 0.032).toInt().nextPowerOfTwo())
+        val stftN = when {
+            fs > 100000.0 -> 2048
+            fs >= 32000.0 -> 1024
+            else -> 512
+        }
+        val fdnPreLen = max(2048, max((fs * 0.032).toInt(), stftN + 256).nextPowerOfTwo())
         if (fdnPreBuf.size != fdnPreLen) {
             fdnPreBuf = FloatArray(fdnPreLen)
             fdnSpecPreBuf = FloatArray(fdnPreLen)
@@ -340,7 +359,7 @@ class Spatial : DspStage {
         fdnPreMask = fdnPreLen - 1
         fdnSpecPreMask = fdnPreLen - 1
         fdnScaleMask = fdnPreLen - 1
-        fdnPreTap = (fs * l5.FDN_PREDELAY_SEC).toInt().coerceIn(64, fdnPreLen - 8)
+        fdnPreTap = max((fs * l5.FDN_PREDELAY_SEC).toInt(), stftN).coerceIn(64, fdnPreLen - 8)
         fdnAirLpA = 1.0 - exp(-2.0 * PI * l5.FDN_AIR_LP_HZ / fs)
         fdnAirLpMinA = 1.0 - exp(-2.0 * PI * l5.FDN_AIR_LP_MIN_HZ / fs)
         fdnAirLpMaxA = 1.0 - exp(-2.0 * PI * l5.FDN_AIR_LP_MAX_HZ / fs)
@@ -527,61 +546,52 @@ class Spatial : DspStage {
         return a + (b - a) * fr
     }
 
-    /** Starts the dedicated lock-free SPSC worker thread for off-audio-thread XTC Stereo-Dipole solves. */
+    /** Starts the dedicated lock-free 3-slot SPSC worker thread for off-audio-thread XTC Stereo-Dipole solves. */
     fun startXtcWorker() {
         if (!xtcWorkerRunning.compareAndSet(false, true)) return
         val t = Thread({
-            var lastHandled = xtcReqSeq.get()
             while (xtcWorkerRunning.get()) {
-                val curReq = xtcReqSeq.get()
-                if (curReq != lastHandled) {
-                    val fs = reqSdFs
-                    val kTaps = reqSdK
-                    val d = reqSdD
-                    val hx = reqSdHx
-                    val spk = reqSdSpk
-                    val calOffS = reqSdCal
-                    val isLand = reqSdLand
-                    val s8uCal = reqSdS8u
-                    val liveTracked = reqSdLive
-                    val roomVer = reqSdRoomVer
-                    val roomActive = reqSdRoomActive
-                    val roomBandCnt = reqSdRoomBandCount
-                    val rGen = reqResetGen
+                if ((xtcMailboxIn.get() and XTC_DIRTY_BIT) != 0) {
+                    val claimed = xtcMailboxIn.getAndSet(xtcWorkerReqSlot)
+                    xtcWorkerReqSlot = claimed and XTC_SLOT_MASK
+                    if ((claimed and XTC_DIRTY_BIT) == 0) continue
+                    val req = xtcReqSlots[xtcWorkerReqSlot]
+                    val out = xtcOutSlots[xtcWorkerOutSlot]
+                    val kTaps = req.kTaps
                     val sym = computeStereoDipoleInto(
-                        fs = fs,
+                        fs = req.fs,
                         kTaps = kTaps,
-                        d = d,
-                        hx = hx,
-                        spkHalf = spk,
-                        calOffS = calOffS,
-                        isLand = isLand,
-                        s8uCal = s8uCal,
-                        liveTracked = liveTracked,
-                        roomRegActive = roomActive,
-                        roomBandCount = roomBandCnt,
-                        roomRegBands = reqSdRoomBands,
+                        d = req.d,
+                        hx = req.hx,
+                        spkHalf = req.spk,
+                        calOffS = req.calOffS,
+                        isLand = req.isLand,
+                        s8uCal = req.s8uCal,
+                        liveTracked = req.liveTracked,
+                        roomRegActive = req.roomActive,
+                        roomBandCount = req.roomBandCount,
+                        roomRegBands = req.roomBands,
                         rAuto = wSdReL,
                         pCross = wSdImL,
                         aVec = wSdReR,
                         aNew = wSdImR,
                         hTmp = wSdHTmp,
-                        outHL = wSdOutL,
-                        outHR = wSdOutR,
+                        outHL = out.hL,
+                        outHR = out.hR,
                     )
-                    wSdOutK = kTaps
-                    wSdOutSym = sym
-                    wSdOutResetGen = rGen
-                    wSdOutD = d
-                    wSdOutHx = hx
-                    wSdOutSpk = spk
-                    wSdOutCal = calOffS
-                    wSdOutLand = if (isLand) 1 else 0
-                    wSdOutS8u = if (s8uCal) 1 else 0
-                    wSdOutLive = if (liveTracked) 1 else 0
-                    wSdOutRoomVer = roomVer
-                    lastHandled = curReq
-                    xtcDoneSeq.set(curReq)
+                    out.kTaps = kTaps
+                    out.sym = sym
+                    out.resetGen = req.resetGen
+                    out.d = req.d
+                    out.hx = req.hx
+                    out.spk = req.spk
+                    out.calOffS = req.calOffS
+                    out.land = if (req.isLand) 1 else 0
+                    out.s8u = if (req.s8uCal) 1 else 0
+                    out.live = if (req.liveTracked) 1 else 0
+                    out.roomVer = req.roomVer
+                    val prevOut = xtcMailboxOut.getAndSet(xtcWorkerOutSlot or XTC_DIRTY_BIT)
+                    xtcWorkerOutSlot = prevOut and XTC_SLOT_MASK
                 } else {
                     LockSupport.parkNanos(2_000_000L)
                 }
@@ -1679,19 +1689,20 @@ class Spatial : DspStage {
         val xtcAddR: Double
         if (effXtcMix > 1e-4) {
             sdActiveDirty = true
-            // Poll off-audio-thread Stereo-Dipole worker completion (lock-free, zero alloc)
-            val doneSeq = xtcDoneSeq.get()
-            if (doneSeq != xtcConsumedSeq) {
-                xtcConsumedSeq = doneSeq
-                if (wSdOutK == sdK && wSdOutResetGen == xtcResetGen.get()) {
+            // Poll off-audio-thread Stereo-Dipole worker completion only when no 20 ms crossfade is active
+            if (sdXfadePos >= sdXfadeLen && (xtcMailboxOut.get() and XTC_DIRTY_BIT) != 0) {
+                val claimed = xtcMailboxOut.getAndSet(xtcAudioOutSlot)
+                xtcAudioOutSlot = claimed and XTC_SLOT_MASK
+                val outSlot = xtcOutSlots[xtcAudioOutSlot]
+                if ((claimed and XTC_DIRTY_BIT) != 0 && outSlot.kTaps == sdK && outSlot.resetGen == xtcResetGen.get()) {
                     sdHL.copyInto(sdHLPrev, 0, 0, sdK)
                     sdHR.copyInto(sdHRPrev, 0, 0, sdK)
                     sdPrevSym = sdSym
-                    wSdOutL.copyInto(sdHL, 0, 0, sdK)
-                    wSdOutR.copyInto(sdHR, 0, 0, sdK)
-                    sdSym = wSdOutSym
-                    sdD = wSdOutD; sdHx = wSdOutHx; sdSpk = wSdOutSpk; sdCal = wSdOutCal
-                    sdLand = wSdOutLand; sdS8uCal = wSdOutS8u; sdLive = wSdOutLive; sdRoomVer = wSdOutRoomVer
+                    outSlot.hL.copyInto(sdHL, 0, 0, sdK)
+                    outSlot.hR.copyInto(sdHR, 0, 0, sdK)
+                    sdSym = outSlot.sym
+                    sdD = outSlot.d; sdHx = outSlot.hx; sdSpk = outSlot.spk; sdCal = outSlot.calOffS
+                    sdLand = outSlot.land; sdS8uCal = outSlot.s8u; sdLive = outSlot.live; sdRoomVer = outSlot.roomVer
                     sdXfadePos = 0
                 }
             }
@@ -1723,21 +1734,23 @@ class Spatial : DspStage {
                 sdReqD = d; sdReqHx = hxEff; sdReqSpk = spk; sdReqCal = calOffS
                 sdReqLand = landI; sdReqS8uCal = s8uI; sdReqLive = liveI; sdReqRoomVer = sdRoomRegVersion
                 if (xtcWorkerRunning.get() && sdD >= 0.0) {
-                    reqSdFs = sampleRateHz
-                    reqSdK = sdK
-                    reqSdD = d
-                    reqSdHx = hxEff
-                    reqSdSpk = spk
-                    reqSdCal = calOffS
-                    reqSdLand = isLand
-                    reqSdS8u = s8uCal
-                    reqSdLive = liveTracked
-                    reqSdRoomVer = sdRoomRegVersion
-                    reqSdRoomActive = sdRoomRegActive
-                    reqSdRoomBandCount = sdRoomBandCount
-                    reqResetGen = xtcResetGen.get()
-                    sdRoomRegBands.copyInto(reqSdRoomBands, 0, 0, 9)
-                    xtcReqSeq.incrementAndGet()
+                    val req = xtcReqSlots[xtcAudioReqSlot]
+                    req.fs = sampleRateHz
+                    req.kTaps = sdK
+                    req.d = d
+                    req.hx = hxEff
+                    req.spk = spk
+                    req.calOffS = calOffS
+                    req.isLand = isLand
+                    req.s8uCal = s8uCal
+                    req.liveTracked = liveTracked
+                    req.roomVer = sdRoomRegVersion
+                    req.roomActive = sdRoomRegActive
+                    req.roomBandCount = sdRoomBandCount
+                    req.resetGen = xtcResetGen.get()
+                    sdRoomRegBands.copyInto(req.roomBands, 0, 0, 9)
+                    val prevIn = xtcMailboxIn.getAndSet(xtcAudioReqSlot or XTC_DIRTY_BIT)
+                    xtcAudioReqSlot = prevIn and XTC_SLOT_MASK
                     LockSupport.unpark(xtcWorkerThread)
                 } else {
                     val hadPrev = sdD >= 0.0

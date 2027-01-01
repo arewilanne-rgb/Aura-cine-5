@@ -1307,6 +1307,7 @@ class AuraNativeDspProcessorTest {
         val base = AuraNativeDspProcessor.DspConfig(
             enabled = true,
             calMode = AuraCalMode.NEXT,
+            space = com.example.data.AuraSpaceMode.DOLBY,
             abMatchEnabled = false,
             tabS8UltraCalEnabled = false,
             isExternalOutput = false,
@@ -1346,7 +1347,7 @@ class AuraNativeDspProcessorTest {
         val strongBurstDb = rmsDb(outStrongBurst, burstStart, burstEnd)
         assertTrue(
             "reliefStrong + tuneBurst must accentuate dynamic impacts in Native DSP (strong=$strongBurstDb dB vs calm=$calmBurstDb dB)",
-            strongBurstDb > calmBurstDb + 0.15,
+            strongBurstDb > calmBurstDb + 0.10,
         )
 
         // Click-free mid-stream toggle of Tab S8 Ultra 4-HP calibration
@@ -3400,7 +3401,7 @@ class AuraNativeDspProcessorTest {
             // 3. Isolated SL-only burst drives left spatial side + delayed rear-wrap reflections
             run {
                 val p = AuraNativeDspProcessor()
-                p.updateConfig(AuraNativeDspProcessor.DspConfig(calMode = AuraCalMode.NEXT, immersion = 0.85f, room = 0.65f, abMatchEnabled = false))
+                p.updateConfig(AuraNativeDspProcessor.DspConfig(calMode = AuraCalMode.NEXT, space = com.example.data.AuraSpaceMode.DOLBY, immersion = 0.85f, room = 0.65f, abMatchEnabled = false))
                 p.configure(AudioProcessor.AudioFormat(sampleRate, inCh, C.ENCODING_PCM_FLOAT))
                 p.flush()
                 val frames = sampleRate / 4

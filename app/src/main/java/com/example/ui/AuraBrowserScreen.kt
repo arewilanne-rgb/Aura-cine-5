@@ -249,7 +249,6 @@ fun AuraBrowserScreen(
             onAdBlocked = { viewModel.onAdBlocked() },
             allowedSessionBaseDomainsProvider = { viewModel.allowedSessionBaseDomains() },
             onRedirectBlocked = { url, host -> viewModel.onRedirectBlocked(url, host) },
-            localMediaServer = viewModel.localMediaServer,
             onRendererCrashed = { crashedView ->
                 if (webViewInstance === crashedView) {
                     webViewInstance = null

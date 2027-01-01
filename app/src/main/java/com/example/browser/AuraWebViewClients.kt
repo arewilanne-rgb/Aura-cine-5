@@ -67,7 +67,6 @@ class AuraWebViewClient(
     private val onAdBlocked: () -> Unit = {},
     private val allowedSessionBaseDomainsProvider: () -> Set<String> = { emptySet() },
     private val onRedirectBlocked: (url: String, host: String) -> Unit = { _, _ -> },
-    private val localMediaServer: AuraLocalMediaServer? = null,
     private val onRendererCrashed: (WebView?) -> Unit = {},
 ) : WebViewClient() {
 
@@ -140,9 +139,6 @@ class AuraWebViewClient(
             if (bridge.isAdBlockEnabled()) onAdBlocked()
             return true
         }
-        if (uri.host.equals(AuraLocalMediaServer.LOCAL_HOST, ignoreCase = true)) {
-            return false
-        }
         if (!bridge.isAdBlockEnabled()) return false
 
         // Embedded player iframes: only block known ad/tracker URLs, never break video embeds
@@ -187,7 +183,6 @@ class AuraWebViewClient(
             currentMainHost = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
             announcedSubframeStreams.clear()
             if (bridge.isAdBlockEnabled() &&
-                currentMainHost != AuraLocalMediaServer.LOCAL_HOST &&
                 (url.startsWith("http://") || url.startsWith("https://"))
             ) {
                 view?.evaluateJavascript(EARLY_POPUP_SHIELD_JS, null)
@@ -234,9 +229,6 @@ class AuraWebViewClient(
         if (scheme != "http" && scheme != "https") {
             return null
         }
-        if (uri.host.equals(AuraLocalMediaServer.LOCAL_HOST, ignoreCase = true)) {
-            return localMediaServer?.handleRequest(req)
-        }
         if (bridge.isAdBlockEnabled() && !req.isForMainFrame &&
             AuraAdBlocker.shouldBlockRequest(uri, currentMainHost)
         ) {
@@ -249,7 +241,7 @@ class AuraWebViewClient(
         val host = uri.host?.lowercase() ?: return null
 
         // Detect playable direct streams (.m3u8, .mp4, .webm, .mpd) loaded inside cross-origin player iframes
-        if (!req.isForMainFrame && host != AuraLocalMediaServer.LOCAL_HOST && isAnnounceableStreamUri(uri)) {
+        if (!req.isForMainFrame && isAnnounceableStreamUri(uri)) {
             val streamUrl = uri.toString()
             if (announcedSubframeStreams.size < 32 && announcedSubframeStreams.add(streamUrl)) {
                 runCatching { bridge.found(streamUrl, currentMainUrl.ifBlank { streamUrl }) }

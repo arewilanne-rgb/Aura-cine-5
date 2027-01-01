@@ -7,6 +7,7 @@ import androidx.media3.common.util.UnstableApi
 import com.example.data.AuraCalMode
 import com.example.data.AuraSceneRespiration
 import com.example.data.AuraSoundLook
+import com.example.data.AuraSpaceMode
 import com.example.player.dsp.DspTuning
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -382,15 +383,15 @@ class AuraDspImpactReportTest {
         // 8. L3/L6 BS.1770 A/B Spread between Aura Next and v66 Pur (<= 1.5 dB on canonical scene)
         val canonical = generateCanonicalScene(2.2)
         val nextCanon = runProcessor(
-            AuraNativeDspProcessor.DspConfig(calMode = AuraCalMode.NEXT, abMatchEnabled = true, tabS8UltraCalEnabled = true),
+            AuraNativeDspProcessor.DspConfig(calMode = AuraCalMode.NEXT, space = AuraSpaceMode.DOLBY, abMatchEnabled = true, tabS8UltraCalEnabled = true),
             canonical,
         )
         val v66Canon = runProcessor(
-            AuraNativeDspProcessor.DspConfig(calMode = AuraCalMode.V66, abMatchEnabled = true, tabS8UltraCalEnabled = true),
+            AuraNativeDspProcessor.DspConfig(calMode = AuraCalMode.V66, space = AuraSpaceMode.DOLBY, abMatchEnabled = true, tabS8UltraCalEnabled = true),
             canonical,
         )
         val curCanon = runProcessor(
-            AuraNativeDspProcessor.DspConfig(calMode = AuraCalMode.CURRENT, abMatchEnabled = true, tabS8UltraCalEnabled = true),
+            AuraNativeDspProcessor.DspConfig(calMode = AuraCalMode.CURRENT, space = AuraSpaceMode.DOLBY, abMatchEnabled = true, tabS8UltraCalEnabled = true),
             canonical,
         )
         val (nM, nS, _) = rmsMidSide(nextCanon.out, sampleRate, nextCanon.out.size / 2)

@@ -174,7 +174,11 @@ class HeritageParityTest {
 
     @Test
     fun heritageEnvelopesEngageOnlyOnNextSpeakersAndStayZeroElsewhere() {
-        fun measureHeritage(mode: AuraCalMode, external: Boolean): Triple<Double, Double, Double> {
+        fun measureHeritage(
+            mode: AuraCalMode,
+            external: Boolean,
+            heritageEnabled: Boolean,
+        ): Triple<Double, Double, Double> {
             val chain = DspChain()
             chain.prepare(sampleRate.toDouble())
             val f = chain.frame
@@ -207,6 +211,7 @@ class HeritageParityTest {
                     effAmb = 1.0,
                     voiceSetting = 0.6,
                     reducedCpuTier = false,
+                    heritageEnabled = heritageEnabled,
                 )
                 if (f.hMotion > maxMotion) maxMotion = f.hMotion
                 if (f.hDepth > maxDepth) maxDepth = f.hDepth
@@ -215,10 +220,15 @@ class HeritageParityTest {
             return Triple(maxMotion, maxDepth, maxImpact)
         }
 
-        val (nextM, nextD, nextI) = measureHeritage(AuraCalMode.NEXT, external = false)
-        assertTrue("NEXT speakers must activate Heritage motion (got $nextM)", nextM > 0.05)
-        assertTrue("NEXT speakers must activate Heritage depth (got $nextD)", nextD > 0.05)
-        assertTrue("NEXT speakers must activate Heritage impact (got $nextI)", nextI > 0.05)
+        val (nextM, nextD, nextI) = measureHeritage(AuraCalMode.NEXT, external = false, heritageEnabled = true)
+        assertTrue("NEXT speakers (heritageEnabled=true) must activate Heritage motion (got $nextM)", nextM > 0.05)
+        assertTrue("NEXT speakers (heritageEnabled=true) must activate Heritage depth (got $nextD)", nextD > 0.05)
+        assertTrue("NEXT speakers (heritageEnabled=true) must activate Heritage impact (got $nextI)", nextI > 0.05)
+
+        val (offM, offD, offI) = measureHeritage(AuraCalMode.NEXT, external = false, heritageEnabled = false)
+        assertEquals("Heritage motion must be 0.0 when heritageEnabled=false", 0.0, offM, 1e-12)
+        assertEquals("Heritage depth must be 0.0 when heritageEnabled=false", 0.0, offD, 1e-12)
+        assertEquals("Heritage impact must be 0.0 when heritageEnabled=false", 0.0, offI, 1e-12)
 
         for ((mode, ext) in listOf(
             AuraCalMode.V66 to false,
@@ -226,7 +236,7 @@ class HeritageParityTest {
             AuraCalMode.CUSTOM to false,
             AuraCalMode.NEXT to true,
         )) {
-            val (m, d, i) = measureHeritage(mode, ext)
+            val (m, d, i) = measureHeritage(mode, ext, heritageEnabled = true)
             assertEquals("Heritage motion must be 0.0 for $mode ext=$ext", 0.0, m, 1e-12)
             assertEquals("Heritage depth must be 0.0 for $mode ext=$ext", 0.0, d, 1e-12)
             assertEquals("Heritage impact must be 0.0 for $mode ext=$ext", 0.0, i, 1e-12)

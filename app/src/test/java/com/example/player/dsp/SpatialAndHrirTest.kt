@@ -1083,5 +1083,70 @@ class SpatialAndHrirTest {
             abs(roomCleanDb - baseCleanDb) < 0.20,
         )
     }
+
+    @Test
+    fun xtcWorkerTripleBufferStressHasZeroTearingAndCleanCrossfade() {
+        val sp = Spatial().apply { prepare(sampleRate) }
+        sp.startXtcWorker()
+        try {
+            val f = DspFrame().apply {
+                sampleRateHz = sampleRate
+                calMode = AuraCalMode.NEXT
+                isNextOrCustom = true
+                isExternalEffective = false
+                isLandscape = true
+                deviceProfile = DeviceProfileSpec.TAB_S8_ULTRA
+                distMeters = 0.55
+                spkHalfMeters = 0.163
+                xtcMixSm = 0.82
+                xtcCpuFade = 1.0
+                xtcHiCpuFade = 1.0
+                xtcIldL = 1.0; xtcIldR = 1.0
+                xtcIldLoL = 1.0; xtcIldLoR = 1.0
+                xtcIldHiL = 1.0; xtcIldHiR = 1.0
+                quietFloorGate = 1.0
+            }
+            var prevL = 0.0
+            var prevR = 0.0
+            var maxStep = 0.0
+            var nonFinite = 0
+            val totalSamples = 24_000
+            for (n in 0 until totalSamples) {
+                if ((n and 127) == 0) {
+                    f.headOffsetMeters = 0.06 * sin(2.0 * PI * n / 4096.0)
+                    f.liveHeadActive = true
+                    f.liveFaceDetected = true
+                }
+                if (n == 12_000) {
+                    sp.reset()
+                    prevL = 0.0
+                    prevR = 0.0
+                }
+                val s = 0.25 * sin(2.0 * PI * 900.0 * n / sampleRate)
+                f.side = s; f.sideSpatial = s; f.sideOut = s
+                sp.process(f)
+                val oL = f.xtcAddL
+                val oR = f.xtcAddR
+                if (!oL.isFinite() || !oR.isFinite()) {
+                    nonFinite++
+                } else if (n > 200 && n !in 12_000..12_020) {
+                    maxStep = maxOf(maxStep, abs(oL - prevL), abs(oR - prevR))
+                }
+                prevL = oL
+                prevR = oR
+                if ((n and 511) == 0) Thread.yield()
+            }
+            assertEquals("Triple-buffer XTC worker must produce zero NaN/Inf samples", 0, nonFinite)
+            val kTaps = sp.sdTapCount()
+            var badTaps = 0
+            for (k in 0 until kTaps) {
+                if (!sp.sdTapL(k).isFinite() || !sp.sdTapR(k).isFinite()) badTaps++
+            }
+            assertEquals("All FIR taps must remain finite after continuous stress", 0, badTaps)
+            assertTrue("XTC crossfade step must stay smooth with zero tearing jump (maxStep=$maxStep)", maxStep < 0.35)
+        } finally {
+            sp.shutdownXtcWorker()
+        }
+    }
 }
 

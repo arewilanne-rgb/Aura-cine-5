@@ -7,10 +7,8 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.browser.AuraAdBlocker
-import com.example.browser.AuraLocalMediaServer
 import com.example.browser.DeviceAudioProbe
 import com.example.browser.DeviceAudioSnapshot
-import com.example.browser.LocalMediaEntry
 import com.example.data.AuraCalMode
 import com.example.data.AuraDeviceProfile
 import com.example.data.AuraPreferencesRepository
@@ -47,7 +45,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = AuraPreferencesRepository(application)
     val deviceProbe = DeviceAudioProbe(application)
-    val localMediaServer = AuraLocalMediaServer(application)
     val telemetryCsvLogger = TelemetryCsvLogger()
     private val surfacePlacementDetector = SurfacePlacementDetector(application)
 
@@ -82,21 +79,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.localVideosFlow.collect { savedLocalVideos ->
-                val validIds = HashSet<String>(savedLocalVideos.size)
-                savedLocalVideos.forEach { item ->
-                    validIds.add(item.id)
-                    runCatching { Uri.parse(item.uriString) }.getOrNull()?.let { parsedUri ->
-                        localMediaServer.register(
-                            LocalMediaEntry(
-                                id = item.id,
-                                uri = parsedUri,
-                                title = item.title,
-                                mimeType = item.mimeType,
-                            )
-                        )
-                    }
-                }
-                localMediaServer.retainOnly(validIds)
                 _uiState.update { it.copy(localVideos = savedLocalVideos) }
             }
         }
@@ -270,7 +252,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val mimeType = runCatching { resolver.getType(uri) }
             .getOrNull()
             ?.takeIf { it.startsWith("video/", ignoreCase = true) }
-            ?: AuraLocalMediaServer.guessMimeType(displayName)
+            ?: guessVideoMimeType(displayName)
 
         val uriStr = uri.toString()
         val existing = _uiState.value.localVideos.firstOrNull { it.uriString == uriStr }
@@ -373,7 +355,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun exportTelemetryCsv(): String = telemetryCsvLogger.toCsv()
 
     fun removeLocalVideo(id: String) {
-        localMediaServer.remove(id)
         val next = _uiState.value.localVideos.filterNot { it.id == id }
         _uiState.update { state ->
             state.copy(
@@ -385,14 +366,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun launchLocalVideoNative(item: LocalVideoItem, uri: Uri): LocalVideoItem {
-        localMediaServer.register(
-            LocalMediaEntry(
-                id = item.id,
-                uri = uri,
-                title = item.title,
-                mimeType = item.mimeType,
-            )
-        )
         val nextList = (listOf(item) + _uiState.value.localVideos.filterNot { it.id == item.id }).take(10)
         viewModelScope.launch { repository.saveLocalVideos(nextList) }
 
@@ -403,7 +376,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 localVideos = nextList,
                 activeLocalVideo = item,
                 currentTitle = item.title,
-                currentHost = AuraLocalMediaServer.LOCAL_HOST,
+                currentHost = "local",
                 isHomeVisible = false,
                 isLoading = false,
                 loadProgress = 100,
@@ -422,6 +395,21 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         return item
+    }
+
+    private fun guessVideoMimeType(filename: String): String {
+        val lower = filename.lowercase()
+        return when {
+            lower.endsWith(".webm") -> "video/webm"
+            lower.endsWith(".mkv") -> "video/x-matroska"
+            lower.endsWith(".mov") -> "video/quicktime"
+            lower.endsWith(".m4v") -> "video/x-m4v"
+            lower.endsWith(".3gp") -> "video/3gpp"
+            lower.endsWith(".ts") -> "video/mp2t"
+            lower.endsWith(".ogv") || lower.endsWith(".ogg") -> "video/ogg"
+            lower.endsWith(".avi") -> "video/x-msvideo"
+            else -> "video/mp4"
+        }
     }
 
     private fun resolveDisplayName(uri: Uri): String {
