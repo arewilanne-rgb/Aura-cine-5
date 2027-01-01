@@ -1804,9 +1804,6 @@ class StereoMotion {
     this.pairMix = 0;
     this.latestPairImpact = null;
     this.resetPair();
-    this.dialogueMode = false;
-    this.dialogueGain = this.dialogueTarget = 0;
-    this.dialogueVoiceHold = 0;
     this.depthSize = 2 ** Math.ceil(Math.log2(rate*.047));
     this.depthLine = new Float32Array(this.depthSize);
     this.depthTaps = [ .014,.029,.043 ].map(seconds=>Math.round(seconds*rate));
@@ -1933,7 +1930,7 @@ class StereoMotion {
   // Une source suivie qui quitte le cadre du côté où l'on entend encore le son continue sa
   // course au-delà de l'écran, puis s'efface en une à deux secondes.
   followExit(motion, pan, power, levelScale) {
-    if (this.caution() || this.dialogueMode) { this.exit = this.exitCandidate = null; return; }
+    if (this.caution()) { this.exit = this.exitCandidate = null; return; }
     // Une zone bien suivie qui file vers le bord, dont le son est déjà de ce côté (guidée ou non).
     const guided = this.cue === "visual" && this.visualTarget && this.visualRun >= .20;
     if (motion && !motion.coasting && Math.abs(motion.x) >= .68 && motion.v*motion.x > 0 &&
@@ -2072,7 +2069,7 @@ class StereoMotion {
     // Picture edits break source identity, even if the programme audio
     // continues. Let the correction fall away while keeping audio meters warm.
     this.sceneReleaseSamples = Math.round(this.rate*.070); this.wetHead = this.wetTail = this.wetCount = this.wetEnv = 0;
-    this.target = this.sideTarget = this.visualTarget = this.dialogueTarget = this.depthTarget = 0;
+    this.target = this.sideTarget = this.visualTarget = this.depthTarget = 0;
     this.visualTrack = this.visualTrackShot = this.visualRun = this.lastVisualTarget = 0;
     this.panEvidence = this.phaseHold = this.lastPhaseSide = this.levelHold = 0;
     this.lagRun = this.lagSide = this.previousLagSide = this.lastLagTime = this.lagBase = this.lagTrend = 0;
@@ -2091,7 +2088,6 @@ class StereoMotion {
     this.selectedZone = null;
     this.withoutTrack = 0;
     this.valid = false;
-    this.dialogueVoiceHold = 0;
     this.rhythm.states.clear();
     this.bands.releaseScene();
     this.contactAttacks.length = 0;
@@ -3049,7 +3045,6 @@ class StereoMotion {
     this.channels = "silent";
     this.bands.reset();
     this.rhythm.states.clear();
-    this.dialogueGain = this.dialogueTarget = this.dialogueVoiceHold = 0;
     this.depthLow = this.depthFast = this.depthFloor = this.depthMix = this.depthTarget = 0;
     this.depthCursor = 0;
     this.depthColorFast = this.depthColorSlow = 0;
@@ -3114,7 +3109,7 @@ class StereoMotion {
       ? {x:motion.x,y:motion.y,rx:motion.rx,ry:motion.ry,shot:motion.shot,
         id:motion.id,activity:motion.activity,rhythm,depth:motion.depth || 0,recalled:!!motion.recalled} : null;
     this.withoutTrack = canTrack ? 0 : Math.min(1, this.withoutTrack + outL.length / this.rate);
-    this.soundLed = !this.dialogueMode && (audioOnly || this.withoutTrack >= .42);
+    this.soundLed = audioOnly || this.withoutTrack >= .42;
     const freshFrame = motion && !motion.ambiguous && age >= -.035 && age < (motion.freshFor || .30);
     const freshLocal = !rejectedRhythm && freshFrame;
     const quickLocal = freshLocal && !!motion?.quick;
@@ -3130,16 +3125,14 @@ class StereoMotion {
     const faceFraming = frameAge>=0&&frameAge<.39 ? visualFrame.framing : 0;
     const framing = faceFraming ? faceFraming : frameArea>0 && frameArea<.11 ?
       Math.max(.25,Math.min(1,(.14-frameArea)/.12)) : .25;
-    const speaker = this.dialogueMode && age >= -.04 && age < (motion?.freshFor || .30) ? motion?.speaker : null;
-    if (this.dialogueMode) this.selectedZone = speaker || null;
     for (let i = 0; i < outL.length; i++) {
       const betweenShots = this.sceneReleaseSamples > 0;
       if (betweenShots) this.sceneReleaseSamples--;
       const render = enabled && !betweenShots;
       // 1e-20 (inaudible) : pas de nombres minuscules pendant un silence.
       const bias = this.ref ? 0 : 1e-20, l = (left[i] || 0) + bias, r = (right[i] || 0) + bias;
-      if (aheadLeft && !this.dialogueMode) this.relief.ahead((aheadLeft[i] || 0) + bias, (aheadRight[i] || 0) + bias);
-      if (!this.ref && !this.dialogueMode) this.relief.feed(l, r);
+      if (aheadLeft) this.relief.ahead((aheadLeft[i] || 0) + bias, (aheadRight[i] || 0) + bias);
+      if (!this.ref) this.relief.feed(l, r);
       this.midLeft += this.inputPole * (l - this.midLeft);
       this.midRight += this.inputPole * (r - this.midRight);
       this.l[this.cursor] = l - this.midLeft;
@@ -3149,7 +3142,7 @@ class StereoMotion {
       this.powerL += this.meterPole * (l * l - this.powerL);
       this.powerR += this.meterPole * (r * r - this.powerR);
       this.cross += this.meterPole * (l * r - this.cross);
-      if (render && !audioOnly && !this.dialogueMode) this.impactClock.observe(this.count,l,r);
+      if (render && !audioOnly) this.impactClock.observe(this.count,l,r);
       if (this.count >= this.size && this.count % 1024 === 0) {
         this.audioNow = this.blockTime + i / this.rate;
         const energy = (this.powerL + this.powerR)*.5;
@@ -3168,7 +3161,7 @@ class StereoMotion {
           const confirmsLevel = depthCue*levelTrend > .14 || depthCue*levelTrend > .085 && depthCue*colorTrend > .06;
           const confirmedDepth = confirmsLevel && this.depthFloor > .000012 &&
             this.beatRun < 2 && Math.abs(balance) >= .20 && balance*(this.selectedZone?.x || 0) > .008;
-          this.depthTarget = render && !this.dialogueMode && stereo && confirmedDepth ? depthCue : 0;
+          this.depthTarget = render && stereo && confirmedDepth ? depthCue : 0;
         } else {
           // Une source qui grossit à l'image et dont le niveau monte se rapproche, même au centre.
           // L'estimation évolue sur plusieurs images (proximité bornée) puis revient doucement au neutre.
@@ -3190,15 +3183,14 @@ class StereoMotion {
           this.depthTime = heldCue && agrees && placed && isolated && !moving
             ? this.depthTime + this.meterStep : Math.max(0, this.depthTime - .5*this.meterStep);
           const confirmed = this.depthTime >= .15;
-          if (render && !this.dialogueMode && confirmed && heldCue)
+          if (render && confirmed && heldCue)
             this.proximity = Math.max(-1, Math.min(1, this.proximity + 1.6*heldCue*this.meterStep));
           else this.proximity *= Math.exp(-this.meterStep / (moving ? .45 : 1.6));
           if (Math.abs(this.proximity) < .01) this.proximity = 0;
-          const active = render && !this.dialogueMode;
-          this.depthTarget = active ? this.proximity * (centred ? .35 : 1) : 0;
-          this.depthCommonTarget = active && centred ? Math.max(-.7, Math.min(.7, this.proximity)) : 0;
+          this.depthTarget = render ? this.proximity * (centred ? .35 : 1) : 0;
+          this.depthCommonTarget = render && centred ? Math.max(-.7, Math.min(.7, this.proximity)) : 0;
           if (this.caution() === 2) this.depthTarget = this.depthCommonTarget = 0;
-          // Voix centrée : protégée tant qu'aucun visage ne l'attribue (mode Dialogues).
+          // Voix centrée : protégée contre le déplacement latéral.
           const totalPower = this.powerL + this.powerR, middle = this.bands.band[1];
           const coherent = 2 * Math.max(0, this.cross) / (totalPower + 1e-12);
           const voiced = totalPower > .00012 && coherent > .55 && (middle.ll + middle.rr) > .25 * totalPower &&
@@ -3250,38 +3242,18 @@ class StereoMotion {
         }
         this.musicBed = !this.ref && !audioOnly && this.graphicBed && this.programmePower > .000015 &&
           !(evidence && timed && Math.abs(acousticSide)>.14);
-        this.pathWant = render && this.output === "speakers" && !this.dialogueMode && !this.musicBed &&
+        this.pathWant = render && this.output === "speakers" && !this.musicBed &&
           this.beatRun<2 && this.caution()===0 && this.voiceGuard<.60 && evidence ?
           .52 * Math.max(-1,Math.min(1,position)) : 0;
-        if (this.dialogueMode) {
-          const total = this.powerL+this.powerR;
-          const middle = this.bands.band[1];
-          const midPower = middle.ll + middle.rr;
-          const midCentered = midPower > .00004 && (midPower-2*middle.lr)/midPower < .07 &&
-            Math.abs(middle.ll-middle.rr)/midPower < .22;
-          const mono = total > .00020 && ((total-2*this.cross) / total < .038 || midCentered);
-          const mid = this.bands.band[1], top = this.bands.band[2];
-          const speech = (mid.ll+mid.rr) > .38*total && (top.ll+top.rr) < .82*total;
-          this.dialogueVoiceHold = mono && speech ? .105 : Math.max(0,this.dialogueVoiceHold-this.meterStep);
-          this.dialogueTarget = render && speaker && mono && this.dialogueVoiceHold > 0
-            ? .22 * Math.max(-1,Math.min(1,speaker.x)) : 0;
-          this.channels = mono ? "center" : "stereo";
-          this.reason = !mono ? "dialogue-stereo" : !speaker ? "dialogue-face" : "dialogue-talking";
-          if (this.dialogueTarget) {
-            this.direction = Math.sign(this.dialogueTarget);
-            this.cue = "dialogue";
-          }
-        } else {
-          this.assess(rejectedRhythm ? null : motion, render, canTrack, this.soundLed, age, contact, !audioOnly, freshFrame && !audioOnly && !motion.coasting ? motion.impulse : null);
-          if (render && !audioOnly) {
-            if (this.ref) this.assessPair(primary,alternate,age,energy);
-            else this.assessPair2(primary,alternate,age,energy);
-          }
-          else if (this.pairRun || this.pairZones) this.resetPair();
-          if (this.reason === "image" && rejectedRhythm) this.reason = this.cue === "impact-gesture" ? "stereo" : "rhythm";
-          else if (this.reason === "vision" && !tracked) this.reason = "stale-frame";
+        this.assess(rejectedRhythm ? null : motion, render, canTrack, this.soundLed, age, contact, !audioOnly, freshFrame && !audioOnly && !motion.coasting ? motion.impulse : null);
+        if (render && !audioOnly) {
+          if (this.ref) this.assessPair(primary,alternate,age,energy);
+          else this.assessPair2(primary,alternate,age,energy);
         }
-        if (!this.dialogueMode && render && tracked && primary?.recalled && energy > .00015 &&
+        else if (this.pairRun || this.pairZones) this.resetPair();
+        if (this.reason === "image" && rejectedRhythm) this.reason = this.cue === "impact-gesture" ? "stereo" : "rhythm";
+        else if (this.reason === "vision" && !tracked) this.reason = "stale-frame";
+        if (render && tracked && primary?.recalled && energy > .00015 &&
             energy >= .65*this.programmePower && stereo && balance*primary.x > .026) {
           this.visualTarget = .24 * primary.x;
           this.direction = Math.sign(primary.x);
@@ -3292,7 +3264,7 @@ class StereoMotion {
       if (!(canTrack || this.soundLed) || !render) this.target = this.sideTarget = 0;
       if ((!canTrack && !quickLocal && !coastLocal && this.impactHold <= 0 && !this.exit && !(primary?.recalled && age < .26)) || !render) this.visualTarget = 0;
       if (!this.ref) {
-        this.voiceGuard += this.gainPole * ((this.dialogueMode ? 0 : this.voiceGuardTarget) - this.voiceGuard);
+        this.voiceGuard += this.gainPole * (this.voiceGuardTarget - this.voiceGuard);
         this.bands.voiceGuard = this.voiceGuard;
         this.bands.impactOnly = this.impactCue;
       }
@@ -3319,10 +3291,7 @@ class StereoMotion {
       const integrated = this.lowSide - this.bassSide + .025 * (side - this.directSide);
       this.intensity += this.gainPole * (this.intensityTarget-this.intensity);
       const motionCorrection = this.bands.correct(l, r, integrated, this.gain, this.sideGain, l === r ? 0 : this.visualGain);
-      if (!render || !speaker) this.dialogueTarget = 0;
-      this.dialogueGain += release * (this.dialogueTarget-this.dialogueGain);
-      const voiceBand = this.bands.band[1].mid + .30*this.bands.band[2].mid;
-      if (this.ref ? !render || !depthCue || this.dialogueMode : !render || this.dialogueMode)
+      if (this.ref ? !render || !depthCue : !render)
         this.depthTarget = this.depthCommonTarget = 0;
       this.depthMix += (betweenShots ? release : this.ref ? this.depthSmooth : this.depthGlide)*(this.depthTarget-this.depthMix);
       const depthMask = this.depthSize-1, tick = this.depthCursor;
@@ -3364,7 +3333,7 @@ class StereoMotion {
       // Strengthen only the lateral part of a localized transient. The push-pull
       // leaves the sum of the channels unchanged.
       const hit = this.lastImpact;
-      const directContact = !this.ref && this.output === "speakers" && render && !this.dialogueMode &&
+      const directContact = !this.ref && this.output === "speakers" && render &&
         this.relief.dolbySpace && this.relief.dolbyFit && !this.musicBed && !this.graphicBed &&
         this.impactHold > .022 && hit?.agreed !== false && (hit?.aligned || hit?.contact) &&
         this.impactPosition * (hit.onsetPan || 0) > .009 && (!hit.x || hit.x * this.impactPosition > 0);
@@ -3429,9 +3398,9 @@ class StereoMotion {
         }
       }
       let reliefSide = 0;
-      if (!this.ref && !this.dialogueMode) {
+      if (!this.ref) {
         let trust = 0, image = 0;
-        if (render && !this.dialogueMode && this.caution() < 2 && !this.musicBed) {
+        if (render && this.caution() < 2 && !this.musicBed) {
           const zoneX = freshLocal ? motion.x : 0, heard = this.relief.heard();
           trust = 1;
           if (Math.abs(zoneX) >= .15) {
@@ -3473,7 +3442,7 @@ class StereoMotion {
           freshLocal && Math.abs(motion.x) >= .30 ? motion.x : 0);
         reliefSide = l === r ? 0 : this.relief.side;
       }
-      const pathTarget = render && freshLocal && !this.dialogueMode && !this.musicBed && !this.impactHold ? this.pathWant : 0;
+      const pathTarget = render && freshLocal && !this.musicBed && !this.impactHold ? this.pathWant : 0;
       this.pathMix += (betweenShots ? this.sceneRelease : this.trajectoryPole)*(pathTarget-this.pathMix);
       // Only bands already leaning towards the tracked object contribute. A coherent centre cancels.
       let pathCorrection = 0;
@@ -3490,7 +3459,7 @@ class StereoMotion {
       const lrDiff = l - r; this.hasStereoEnv += this.aStereoEnv * (lrDiff * lrDiff - this.hasStereoEnv);
       const stereoGate = Math.min(1, this.hasStereoEnv * 1e6);
       const exitCorrection = !this.ref && this.cue === "hors-champ" && this.exit && stereoGate > 1e-4 ? stereoGate * (.75 * this.impactWidth * (side - this.directSide) + .40 * this.visualGain * (b1.mid * (1 - .85 * this.voiceGuard) + .5 * b2.mid * (1 - .60 * this.voiceGuard))) : 0;
-      const wanted = this.contactFocus * contactCorrection + this.intensity * (this.dialogueMode ? voiceBand*this.dialogueGain : this.output === "speakers" && RELIEF.solo ? depthCorrection+reliefSide+.45*pathCorrection+.80*pairCorrection+exitCorrection : (motionCorrection+impactCorrection)*(1-.80*this.pairMix)+depthCorrection+pairCorrection+reliefSide);
+      const wanted = this.contactFocus * contactCorrection + this.intensity * (this.output === "speakers" && RELIEF.solo ? depthCorrection+reliefSide+.45*pathCorrection+.80*pairCorrection+exitCorrection : (motionCorrection+impactCorrection)*(1-.80*this.pairMix)+depthCorrection+pairCorrection+reliefSide);
       let correction;
       if (this.ref) correction = wanted >= 0
         ? Math.min(wanted, Math.max(0, Math.min(1 - r, 1 + l)))
@@ -3502,7 +3471,7 @@ class StereoMotion {
         correction = Math.sign(wanted) * (size <= .5*room ? size : room - room*room/(4*size));
       }
       if (recording && trace.offset < 0 && render && (correction >= .001 || correction <= -.001 || common >= .001 || common <= -.001)) {
-        const lateral = this.dialogueMode ? this.dialogueTarget : this.target || this.sideTarget || this.visualTarget;
+        const lateral = this.target || this.sideTarget || this.visualTarget;
         if (lateral || widen || this.depthTarget || this.depthCommonTarget || this.pairZones) {
           const zone = this.selectedZone;
           trace.offset = i;
@@ -3521,7 +3490,7 @@ class StereoMotion {
       }
       // Renfort par voie : borné par la place restante, jamais d'écrêtage.
       let addL = 0, addR = 0;
-      if (render && !this.ref && !this.dialogueMode && l !== r) {
+      if (render && !this.ref && l !== r) {
         const baseL = l - correction + common, baseR = r + correction + common;
         addL = this.intensity * this.relief.addL;
         addR = this.intensity * this.relief.addR;
@@ -3654,12 +3623,6 @@ class StereoMotionWorklet extends AudioWorkletProcessor {
         this.engine.relief.userGain = ok(t.gain) ? t.gain : 1; this.engine.relief.userBurst = ok(t.burst) ? t.burst : 1; }
       if (Number.isFinite(data.capturePeriod)) this.engine.capturePeriod = data.capturePeriod / 1000;
       if ('visual' in data && Number.isFinite(data.audioTime)) this.engine.noteFrame(data.audioTime);
-      if ('dialogueMode' in data && Boolean(data.dialogueMode) !== this.engine.dialogueMode) {
-        this.engine.reset();
-        this.engine.dialogueMode = Boolean(data.dialogueMode);
-        this.visual = null;
-        this.traceKey = "";
-      }
       if ('reportDetails' in data) {
         this.reportDetails = !!data.reportDetails;
         this.engine.captureDiagnostics = this.recording || this.reportDetails;
@@ -3761,7 +3724,7 @@ class StereoMotionWorklet extends AudioWorkletProcessor {
       this.lookL.copyWithin(0, n, n + look); this.lookR.copyWithin(0, n, n + look);
     }
     this.engine.blockTime = currentTime;
-    if (!this.enabled && Math.abs(this.engine.envCtrlSmooth) < .001 && this.engine.relief.height < .002 && this.engine.envelopeDuck < .0001 && this.engine.contactFocus < .0001 && this.engine.relief.scale < .001 && Math.abs(this.engine.depthCommon) < .001 && this.engine.height < .002 && this.engine.pairMix < .001 && this.engine.gain < .001 && this.engine.sideGain < .001 && Math.abs(this.engine.visualGain) < .001 && Math.abs(this.engine.dialogueGain) < .001 && Math.abs(this.engine.depthMix) < .001 && this.engine.impactWidth < .001 && Math.abs(this.engine.foleyMix) < .001) { if (!this.correctionOnly) { output[0].set(played); output[1].set(right); } if (ctrlOut) for (let k = 0; k < ctrlOut.length; k++) ctrlOut[k].fill(0); return true; }
+    if (!this.enabled && Math.abs(this.engine.envCtrlSmooth) < .001 && this.engine.relief.height < .002 && this.engine.envelopeDuck < .0001 && this.engine.contactFocus < .0001 && this.engine.relief.scale < .001 && Math.abs(this.engine.depthCommon) < .001 && this.engine.height < .002 && this.engine.pairMix < .001 && this.engine.gain < .001 && this.engine.sideGain < .001 && Math.abs(this.engine.visualGain) < .001 && Math.abs(this.engine.depthMix) < .001 && this.engine.impactWidth < .001 && Math.abs(this.engine.foleyMix) < .001) { if (!this.correctionOnly) { output[0].set(played); output[1].set(right); } if (ctrlOut) for (let k = 0; k < ctrlOut.length; k++) ctrlOut[k].fill(0); return true; }
     if (ctrlOut?.[5]) {
       ctrlOut[5].fill(0);
       if (this.enabled && !this.audioOnly && !this.engine.ref && this.pendingSceneCut>=0 &&
@@ -3802,7 +3765,7 @@ class StereoMotionWorklet extends AudioWorkletProcessor {
     if (this.enabled && (fullReport || currentFrame >= this.nextMemoryReport)) {
       this.nextMemoryReport = currentFrame + 4096;
       const zone = this.engine.selectedZone;
-      const detectionActive = !!(this.engine.pairZones || Math.abs(this.engine.dialogueGain)>.023 || this.engine.gain>.3 ||
+      const detectionActive = !!(this.engine.pairZones || this.engine.gain>.3 ||
         this.engine.sideGain>.12 || Math.abs(this.engine.visualGain)>.035 || this.engine.impactWidth>.04);
       // Garder les rappels de position des plans à la cadence d'origine, indépendamment de l'affichage.
       if (detectionActive && zone && !zone.recalled && zone.id &&
@@ -3818,7 +3781,7 @@ class StereoMotionWorklet extends AudioWorkletProcessor {
       this.port.postMessage({
         active:this.enabled && this.meter.active, applied:this.meter, outputMeasure:{...this.outputMeasure},
         path:this.engine.pathMix, musicBed:this.engine.musicBed,
-        detectionActive:!!(this.engine.pairZones || Math.abs(this.engine.dialogueGain)>.023 || this.engine.gain>.3 ||
+        detectionActive:!!(this.engine.pairZones || this.engine.gain>.3 ||
           this.engine.sideGain>.12 || Math.abs(this.engine.visualGain)>.035 || this.engine.impactWidth>.04),
         direction:this.meter.active && Math.abs(this.meter.shift)>.025 ? Math.sign(this.meter.shift) : 0,
         detectedDirection:this.engine.pairZones ? 0 : this.engine.direction,
@@ -3833,7 +3796,7 @@ class StereoMotionWorklet extends AudioWorkletProcessor {
         soundLed: this.engine.soundLed,
         impact: impact ? {direction:impact.direction,gain:impact.gain,offset:impact.offset,x:impact.x,renderX:impact.renderX} : null,
         impactReject: this.engine.impactReject,
-        cue: this.engine.dialogueMode ? "dialogue" : Math.abs(this.engine.pathMix)>.015 ? "trajectory" :
+        cue: Math.abs(this.engine.pathMix)>.015 ? "trajectory" :
           this.engine.pairZones ? "dual" : this.engine.cue,
         detectedCue:this.engine.cue,
         rate: sampleRate,
