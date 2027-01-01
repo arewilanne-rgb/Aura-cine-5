@@ -5,6 +5,10 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -92,16 +96,50 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG="latest-apk"
           APK="app/build/outputs/apk/debug/app-debug.apk"
+          ASSET_NAME="$(basename "$APK")"
           SHORT_SHA="${GITHUB_SHA::7}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
+
+          retry() {
+            local max=5
+            local delay=5
+            local n=1
+            until "$@"; do
+              if [ "$n" -ge "$max" ]; then
+                echo "Échec après $max tentatives: $*" >&2
+                return 1
+              fi
+              echo "Tentative $n/$max échouée. Nouvelle tentative dans ${delay}s..." >&2
+              sleep "$delay"
+              n=$((n + 1))
+              delay=$((delay * 2))
+            done
+          }
+
+          ensure_release() {
+            local out
+            if out=$(gh release view "$TAG" 2>&1); then
+              return 0
+            fi
+            if echo "$out" | grep -qi "release not found"; then
+              gh release create "$TAG" \
+                --prerelease \
+                --target "$GITHUB_SHA" \
+                --title "Dernier APK Debug" \
+                --notes "Dernier APK Debug ($SHORT_SHA)"
+              return $?
+            fi
+            echo "Erreur API lors de gh release view: $out" >&2
+            return 1
+          }
+
+          upload_apk() {
+            gh release delete-asset "$TAG" "$ASSET_NAME" --yes >/dev/null 2>&1 || true
             gh release upload "$TAG" "$APK" --clobber
-            gh release edit "$TAG" --target "$GITHUB_SHA" --notes "Dernier APK Debug ($SHORT_SHA)"
-          else
-            gh release create "$TAG" "$APK" \
-              --prerelease \
-              --target "$GITHUB_SHA" \
-              --title "Dernier APK Debug" \
-              --notes "Dernier APK Debug ($SHORT_SHA)"
-          fi
+          }
+
+          retry ensure_release
+          retry upload_apk
+          retry gh release edit "$TAG" --target "$GITHUB_SHA" --notes "Dernier APK Debug ($SHORT_SHA)"
