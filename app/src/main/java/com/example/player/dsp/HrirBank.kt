@@ -28,7 +28,6 @@ class HrirBank {
     private val contra = Array(3) { DoubleArray(TAPS) }
 
     private val ringL = DoubleArray(TAPS)
-    private val ringR = DoubleArray(TAPS)
     private var writeIdx = 0
 
     var outDeltaL: Double = 0.0
@@ -75,7 +74,6 @@ class HrirBank {
 
     fun reset() {
         ringL.fill(0.0)
-        ringR.fill(0.0)
         writeIdx = 0
         outDeltaL = 0.0
         outDeltaR = 0.0

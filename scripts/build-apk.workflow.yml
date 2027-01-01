@@ -23,11 +23,17 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Vérifier le moteur DSP (check-immersion & test-web-dsp)
+      - name: Vérifier le moteur DSP (suites bloquantes WebView & Parité)
         run: |
           node scripts/check-dsp-parity.mjs
           node scripts/check-immersion.cjs
+          node scripts/test-heritage.cjs
           node scripts/test-web-dsp.mjs
+          node scripts/dsp-impact-report.mjs --strict
+          node scripts/bench-neural-4stem.mjs --assert
+          node scripts/bench-voice-audit.mjs --assert
+          node scripts/bench-stream-adapt.mjs --assert
+          node scripts/check-long-term-stability.mjs
 
       - name: Préparer debug.keystore
         run: |

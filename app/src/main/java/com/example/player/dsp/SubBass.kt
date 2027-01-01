@@ -79,6 +79,9 @@ class SubBass : DspStage {
     private var excursionEnv = 0.0
     private var cleanBassFundEnv = 0.0
     private var stemBassNonVocEnv = 0.0
+    private var cbFundDelayBuf = FloatArray(2048)
+    private var cbFundDelayMask = 2047
+    private var cbFundDelayW = 0
     private var subFundEnv = 0.0
     private var midBassEnv = 0.0
     private var subLimGain = 1.0
@@ -159,6 +162,15 @@ class SubBass : DspStage {
         subBreathAtk = 1.0 - exp(-1.0 / (sampleRateHz * 0.022))
         subBreathRel = 1.0 - exp(-1.0 / (sampleRateHz * 0.006))
 
+        val cbDelayNeeded = max(2048, (sampleRateHz * 0.045).toInt())
+        var cbCap = 2048
+        while (cbCap < cbDelayNeeded) cbCap = cbCap shl 1
+        if (cbFundDelayBuf.size != cbCap) {
+            cbFundDelayBuf = FloatArray(cbCap)
+        }
+        cbFundDelayMask = cbCap - 1
+        cbFundDelayW = 0
+
         cachedAttackMs = -1.0
         cachedBodyMs = -1.0
         updateImpactTimes(6.0, 75.0)
@@ -194,6 +206,7 @@ class SubBass : DspStage {
         postImpactPeak = 0.0; subBreathDuck = 0.0
         subArticFast = 0.0; subArticSlow = 0.0; subArticEnv = 0.0
         excursionEnv = 0.0; cleanBassFundEnv = 0.0; stemBassNonVocEnv = 0.0; subFundEnv = 0.0; midBassEnv = 0.0; lastHarmBackoff = 1.0
+        cbFundDelayBuf.fill(0f); cbFundDelayW = 0
         subLimGain = 1.0
     }
 
@@ -501,6 +514,14 @@ class SubBass : DspStage {
             val cbFund = cleanBassLpf.process(cleanBassHpf1.process(subMidRef))
             val absCbFund = abs(cbFund)
             cleanBassFundEnv += (if (absCbFund > cleanBassFundEnv) excAtk else excRel) * (absCbFund - cleanBassFundEnv)
+            cbFundDelayBuf[cbFundDelayW] = cleanBassFundEnv.toFloat()
+            val olaDelay = frame.stftOlaDelaySamples.coerceIn(0, cbFundDelayMask)
+            val delayedCbFundEnv = if (olaDelay > 0) {
+                cbFundDelayBuf[(cbFundDelayW - olaDelay) and cbFundDelayMask].toDouble()
+            } else {
+                cleanBassFundEnv
+            }
+            cbFundDelayW = (cbFundDelayW + 1) and cbFundDelayMask
             val absStemBass = abs(frame.stemBassNonVocAudio)
             stemBassNonVocEnv += (if (absStemBass > stemBassNonVocEnv) excAtk else excRel) * (absStemBass - stemBassNonVocEnv)
             val cbDepth = frame.neuralBassDepth.coerceIn(0.0, 1.5)
@@ -521,8 +542,8 @@ class SubBass : DspStage {
                     0.85 * smoothStep(0.12, 0.40, frame.stemVoice) * (1.0 - smoothStep(0.06, 0.16, frame.stemLowOverlap)) +
                         0.58 * smoothStep(0.18, 0.52, frame.stemLowOverlap)
                     ).coerceIn(0.0, 0.88)
-                val specBassRatio = if (cleanBassFundEnv > 1e-6) {
-                    (stemBassNonVocEnv / (cleanBassFundEnv + 1e-6)).coerceIn(0.0, 1.0)
+                val specBassRatio = if (delayedCbFundEnv > 1e-6) {
+                    (stemBassNonVocEnv / (delayedCbFundEnv + 1e-6)).coerceIn(0.0, 1.0)
                 } else {
                     1.0
                 }
@@ -531,22 +552,12 @@ class SubBass : DspStage {
                 val cbScale = (frame.subBoostSm / 0.24).coerceIn(0.35, 1.35) * frame.quietFloorGate * cbDynScale
                 val cbGain = excSafe * ovSafe * nightSafe * widthSafe * vocSafe * frame.stemBassClean * cbDepth * cbScale
                 val cbFundClean = cbFund * specBassGain
-                val cbH2Raw: Double
-                val cbH3Raw: Double
-                if (!frame.heritageActive) {
-                    // Amplitude-proportional harmonic scaling: |uCb| <= 1.0 strictly eliminates attack-lag H3 blowup
-                    val cbDenom = max(cleanBassFundEnv * 1.5707963267948966, abs(cbFundClean)) + 1e-4
-                    val uCb = cbFundClean / cbDenom
-                    cbH2Raw = (uCb * uCb - 0.5) * 0.80 * cbDenom
-                    cbH3Raw = (uCb * uCb * uCb - 0.75 * uCb) * 0.36 * cbDenom *
-                        (1.0 - 0.62 * doubleBassW) * (0.42 + 0.58 * max(impactBodyEnv, frame.stemSfx))
-                } else {
-                    val cbEnvRef = cleanBassFundEnv + 1e-4
-                    val uCb = (cbFundClean / cbEnvRef).coerceIn(-2.0, 2.0)
-                    cbH2Raw = (uCb * uCb - 0.5) * 0.5 * cleanBassFundEnv
-                    cbH3Raw = (uCb * uCb * uCb - 0.75 * uCb) * 0.30 * cleanBassFundEnv *
-                        (1.0 - 0.62 * doubleBassW) * (0.42 + 0.58 * max(impactBodyEnv, frame.stemSfx))
-                }
+                // Amplitude-proportional harmonic scaling: |uCb| <= 1.0 strictly eliminates attack-lag H3 blowup on both NEXT & CUSTOM
+                val cbDenom = max(cleanBassFundEnv * 1.5707963267948966, abs(cbFundClean)) + 1e-4
+                val uCb = cbFundClean / cbDenom
+                val cbH2Raw = (uCb * uCb - 0.5) * 0.80 * cbDenom
+                val cbH3Raw = (uCb * uCb * uCb - 0.75 * uCb) * 0.36 * cbDenom *
+                    (1.0 - 0.62 * doubleBassW) * (0.42 + 0.58 * max(impactBodyEnv, frame.stemSfx))
                 val cbNonVocHarm = cleanBassHarmBp.process(cbH2Raw + cbH3Raw)
                 val cbNonVocPurity = (1.0 - smoothStep(0.10, 0.30, frame.stemVoice)) *
                     smoothStep(0.18, 0.52, max(frame.stemMusic, frame.stemSfx))

@@ -1,11 +1,13 @@
 package com.example.player.dsp
 
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.max
@@ -17,10 +19,10 @@ import kotlin.math.tanh
 /**
  * 3D Spatialization stage:
  * - 6 asymmetric prime early reflections coupled dynamically to tablet speaker geometry (`spkHalf` & `dist`)
- *   with Thiran Order-1 all-pass fractional delay interpolation on Next/Custom (0 dB HF fidelity)
+ *   with C1-continuous 4-point cubic Hermite fractional delay interpolation on Next/Custom
  * - Blauert Rear Wrap (anti-phase enveloping) & Blauert Overhead Dome (median-plane correlated >3.1 kHz)
- * - Modulated 8x8 Sylvester-Hadamard Micro-FDN with input all-pass diffuser (smoothly crossfaded by [DspFrame.fdnCpuFade])
- * - Asymmetric Band-Regularized Geometric Stereo-Dipole XTC with Hermite 4-point interpolation & off-axis Band 2 auto-recede
+ * - Modulated 8x8 Sylvester-Hadamard Micro-FDN with input all-pass diffuser & OLA-aligned spectral stem pre-delay
+ * - Asymmetric Band-Regularized Geometric Stereo-Dipole XTC solved off-audio-thread with 20 ms dual-FIR crossfade
  * - 3-Profile 64-Tap Short Binaural HRIR / BRIR Headphone Engine ([HrirBank]) + gentle BS2B low-frequency crossfeed
  */
 class Spatial : DspStage {
@@ -29,8 +31,7 @@ class Spatial : DspStage {
     private val xtcRegNotchR = MonoBiquad()
     private val rearBlauertContour = StereoBiquad()
     private val hrtfConcha = StereoBiquad()
-    // Aura Next speakers-only lateral HF phase micro-diffusion (>1.2 kHz Side-only, unit magnitude, 0% Mid)
-    private val sideDiffHp = MonoBiquad()
+    // Aura Next speakers-only lateral HF phase micro-diffusion (unit magnitude, 0% Mid)
     private val sideDiffApL = MonoBiquad()
     private val sideDiffApR = MonoBiquad()
     // Gated ASW mid-side expander (380 Hz–1.65 kHz, +1.55 dB; strictly downstream on extraSide)
@@ -40,13 +41,6 @@ class Spatial : DspStage {
     private var sideMidExpAtk = 0.00116
     private var sideMidExpRel = 0.000116
     val hrirBank = HrirBank()
-
-    // Thiran Order-1 all-pass interpolators (zero alloc, flat 0 dB HF response; gated to isNextOrCustom)
-    private val erThiranL1 = ThiranAllPass1(); private val erThiranL2 = ThiranAllPass1(); private val erThiranL3 = ThiranAllPass1()
-    private val erThiranR1 = ThiranAllPass1(); private val erThiranR2 = ThiranAllPass1(); private val erThiranR3 = ThiranAllPass1()
-    private val xtcLoThiranL = ThiranAllPass1(); private val xtcLoThiranR = ThiranAllPass1()
-    private val xtcHiThiranL = ThiranAllPass1(); private val xtcHiThiranR = ThiranAllPass1()
-    private val fdnModThiran2 = ThiranAllPass1(); private val fdnModThiran5 = ThiranAllPass1()
 
     private var sampleRateHz = 48000.0
     private var lastGeomSpkHalf = -1.0
@@ -95,10 +89,16 @@ class Spatial : DspStage {
     private var vocHaloLpR = 0.0
     private var vocHaloLpA = 0.316
 
-    // Modulated 8x8 Sylvester-Hadamard Micro-FDN + 22 ms diffuse pre-delay + dynamic 3.3–6.4 kHz air absorption + Schroeder diffuser (Next/Custom only)
+    // Modulated 8x8 Sylvester-Hadamard Micro-FDN + 22 ms diffuse pre-delay (dry + OLA-aligned spectral stem) + dynamic air absorption
     private var fdnPreBuf = FloatArray(2048)
     private var fdnPreMask = 2047
     private var fdnPreW = 0
+    private var fdnSpecPreBuf = FloatArray(2048)
+    private var fdnSpecPreMask = 2047
+    private var fdnSpecPreW = 0
+    private var fdnScaleBuf = FloatArray(2048)
+    private var fdnScaleMask = 2047
+    private var fdnScaleW = 0
     private var fdnPreTap = 1056
     private var fdnAirLp = 0.0
     private var fdnAirLpA = 0.54
@@ -132,11 +132,7 @@ class Spatial : DspStage {
     private var xtcSplitLpState = 0.0
     private var xtcSplitA = 0.117
     // Band 2: High-Mid / Presence Head-Shadow XTC (950-6000 Hz, adaptive comb regularization + off-axis recede)
-    private var xtcBufL = FloatArray(64)
-    private var xtcBufR = FloatArray(64)
     private var xtcW = 0
-    private var xtcLpL = 0.0
-    private var xtcLpR = 0.0
     private var curXtcTapFL = -1.0
     private var curXtcTapFR = -1.0
     private var xtcLoRecLpState = 0.0
@@ -177,6 +173,12 @@ class Spatial : DspStage {
     private var sdBuf = FloatArray(64)
     private var sdHL = FloatArray(64)
     private var sdHR = FloatArray(64)
+    private var sdHLPrev = FloatArray(64)
+    private var sdHRPrev = FloatArray(64)
+    private var sdPrevSym = true
+    private var sdXfadeLen = 960
+    private var sdXfadePos = 960
+    private var sdXtcHiFadeSm = 1.0
     private val sdReL = DoubleArray(129)
     private val sdImL = DoubleArray(129)
     private val sdReR = DoubleArray(129)
@@ -192,6 +194,56 @@ class Spatial : DspStage {
     private var sdRoomVer = -1
     private var sdSym = true
     private var sdActiveDirty = false
+    // Track last dispatched async request so identical params are never re-dispatched while worker is busy
+    private var sdReqD = -1.0
+    private var sdReqHx = 0.0
+    private var sdReqSpk = -1.0
+    private var sdReqCal = -1.0
+    private var sdReqLand = -1
+    private var sdReqS8uCal = -1
+    private var sdReqLive = -1
+    private var sdReqRoomVer = -1
+    // Lock-free SPSC background worker for Stereo-Dipole Wiener-Hopf solver (0.00 ms audio-thread stalls)
+    private val xtcWorkerRunning = AtomicBoolean(false)
+    @Volatile private var xtcWorkerThread: Thread? = null
+    private val xtcReqSeq = AtomicInteger(0)
+    private val xtcDoneSeq = AtomicInteger(0)
+    private val xtcResetGen = AtomicInteger(0)
+    private var xtcConsumedSeq = 0
+    @Volatile private var reqSdFs = 48000.0
+    @Volatile private var reqSdK = 64
+    @Volatile private var reqSdD = 0.55
+    @Volatile private var reqSdHx = 0.0
+    @Volatile private var reqSdSpk = 0.163
+    @Volatile private var reqSdCal = 0.0
+    @Volatile private var reqSdLand = true
+    @Volatile private var reqSdS8u = true
+    @Volatile private var reqSdLive = false
+    @Volatile private var reqSdRoomVer = 0
+    @Volatile private var reqSdRoomActive = false
+    @Volatile private var reqSdRoomBandCount = 9
+    @Volatile private var reqResetGen = 0
+    private val reqSdRoomBands = DoubleArray(9)
+    // Worker-owned scratch and output slots (pre-allocated once, zero alloc)
+    private val wSdReL = DoubleArray(129)
+    private val wSdImL = DoubleArray(129)
+    private val wSdReR = DoubleArray(129)
+    private val wSdImR = DoubleArray(129)
+    private val wSdHTmp = DoubleArray(128)
+    private val wSdOutL = FloatArray(128)
+    private val wSdOutR = FloatArray(128)
+    @Volatile private var wSdOutK = 64
+    @Volatile private var wSdOutSym = true
+    @Volatile private var wSdOutResetGen = 0
+    @Volatile private var wSdOutD = 0.55
+    @Volatile private var wSdOutHx = 0.0
+    @Volatile private var wSdOutSpk = 0.163
+    @Volatile private var wSdOutCal = 0.0
+    @Volatile private var wSdOutLand = 1
+    @Volatile private var wSdOutS8u = 1
+    @Volatile private var wSdOutLive = 0
+    @Volatile private var wSdOutRoomVer = 0
+
     private val sdRoomRegBands = DoubleArray(9)
     private val sdRoomFreqs9 = doubleArrayOf(125.0, 220.0, 400.0, 720.0, 1300.0, 2300.0, 4000.0, 6800.0, 10500.0)
     private val sdRoomFreqs5 = doubleArrayOf(140.0, 320.0, 750.0, 1800.0, 4200.0)
@@ -282,8 +334,12 @@ class Spatial : DspStage {
         val fdnPreLen = max(2048, (fs * 0.032).toInt().nextPowerOfTwo())
         if (fdnPreBuf.size != fdnPreLen) {
             fdnPreBuf = FloatArray(fdnPreLen)
+            fdnSpecPreBuf = FloatArray(fdnPreLen)
+            fdnScaleBuf = FloatArray(fdnPreLen)
         }
         fdnPreMask = fdnPreLen - 1
+        fdnSpecPreMask = fdnPreLen - 1
+        fdnScaleMask = fdnPreLen - 1
         fdnPreTap = (fs * l5.FDN_PREDELAY_SEC).toInt().coerceIn(64, fdnPreLen - 8)
         fdnAirLpA = 1.0 - exp(-2.0 * PI * l5.FDN_AIR_LP_HZ / fs)
         fdnAirLpMinA = 1.0 - exp(-2.0 * PI * l5.FDN_AIR_LP_MIN_HZ / fs)
@@ -307,7 +363,6 @@ class Spatial : DspStage {
         erAirLpA = 1.0 - exp(-2.0 * PI * l5.ER_AIR_LP_HZ / fs)
 
         sideXtcHp.setHighPass(fs, 200.0, 0.7071)
-        sideDiffHp.setHighPass(fs, 1200.0, 0.7071)
         sideDiffApL.setAllPass(fs, 3200.0, 0.70)
         sideDiffApR.setAllPass(fs, 4800.0, 0.70)
         sideExpShelfLo.setHighShelfAnalogMatched(fs, 380.0, 1.55, 0.80)
@@ -344,11 +399,9 @@ class Spatial : DspStage {
         fdnModDepthSamples = (l5.FDN_MOD_DEPTH_MS * 0.001 * fs).coerceIn(1.0, 16.0)
 
         val xtcLen = if (fs > 96000.0) 128 else 64
-        if (xtcBufL.size != xtcLen) {
+        if (xtcLoBufL.size != xtcLen) {
             xtcLoBufL = FloatArray(xtcLen)
             xtcLoBufR = FloatArray(xtcLen)
-            xtcBufL = FloatArray(xtcLen)
-            xtcBufR = FloatArray(xtcLen)
         }
         xtcBufSize = xtcLen
         xtcMask = xtcLen - 1
@@ -370,10 +423,16 @@ class Spatial : DspStage {
             sdBuf = FloatArray(newSdK)
             sdHL = FloatArray(newSdK)
             sdHR = FloatArray(newSdK)
+            sdHLPrev = FloatArray(newSdK)
+            sdHRPrev = FloatArray(newSdK)
         }
         sdK = newSdK
         sdMask = newSdK - 1
+        sdXfadeLen = (fs * 0.020).toInt().coerceAtLeast(1)
+        sdXfadePos = sdXfadeLen
         sdD = -1.0
+        sdReqD = -1.0
+        xtcResetGen.incrementAndGet()
         rebuildXtcStereoDipole(d = 0.55, hx = 0.0, spkHalf = 0.163, calOffS = 0.0, isLand = true, s8uCal = true)
 
         erPanAtk = 1.0 - exp(-1.0 / (fs * 0.003))
@@ -406,23 +465,17 @@ class Spatial : DspStage {
         xtcRegNotchR.resetState()
         rearBlauertContour.resetState()
         hrtfConcha.resetState()
-        sideDiffHp.resetState()
         sideDiffApL.resetState()
         sideDiffApR.resetState()
         sideExpShelfLo.resetState()
         sideExpShelfHi.resetState()
         sideMidExpSm = 0.0
         hrirBank.reset()
-        erThiranL1.reset(); erThiranL2.reset(); erThiranL3.reset()
-        erThiranR1.reset(); erThiranR2.reset(); erThiranR3.reset()
-        xtcLoThiranL.reset(); xtcLoThiranR.reset()
-        xtcHiThiranL.reset(); xtcHiThiranR.reset()
-        fdnModThiran2.reset(); fdnModThiran5.reset()
         reflBufL.fill(0f); reflBufR.fill(0f); reflWriteIdx = 0
         vocHaloBuf.fill(0f); vocHaloW = 0; vocHaloHpState = 0.0; vocHaloLpL = 0.0; vocHaloLpR = 0.0
         midEarlyLpL = 0.0; midEarlyLpR = 0.0
         sidePresEnv = 0.0
-        fdnPreBuf.fill(0f); fdnPreW = 0; fdnAirLp = 0.0
+        fdnPreBuf.fill(0f); fdnPreW = 0; fdnSpecPreBuf.fill(0f); fdnSpecPreW = 0; fdnScaleBuf.fill(1f); fdnScaleW = 0; fdnAirLp = 0.0
         rearShadowLpL = 0.0; rearShadowLpR = 0.0
         domeLpL = 0.0; domeLpR = 0.0
         domeElevLoL = 0.0; domeElevLoR = 0.0
@@ -436,9 +489,14 @@ class Spatial : DspStage {
         fdnDiffX1 = 0.0; fdnDiffY1 = 0.0; fdnModPhase = 0.0
         xtcLoBufL.fill(0f); xtcLoBufR.fill(0f); xtcLoLpL = 0.0; xtcLoLpR = 0.0
         curXtcTapLoFL = -1.0; curXtcTapLoFR = -1.0; xtcSplitLpState = 0.0
-        xtcBufL.fill(0f); xtcBufR.fill(0f); xtcW = 0; xtcLpL = 0.0; xtcLpR = 0.0
+        xtcW = 0
         xtcFirBufL.fill(0f); xtcFirBufR.fill(0f); xtcFirW = 0
         sdBuf.fill(0f); sdW = 0; sdActiveDirty = false
+        sdXfadePos = sdXfadeLen
+        sdXtcHiFadeSm = 1.0
+        sdReqD = sdD; sdReqHx = sdHx; sdReqSpk = sdSpk; sdReqCal = sdCal
+        sdReqLand = sdLand; sdReqS8uCal = sdS8uCal; sdReqLive = sdLive; sdReqRoomVer = sdRoomVer
+        xtcResetGen.incrementAndGet()
         erPanEnvL = 0.0; erPanEnvR = 0.0; erPanSm = 0.0
         erContraLpL = 0.0; erContraLpR = 0.0
         tmpErL = 0.0; tmpErR = 0.0; tmpFdnL = 0.0; tmpFdnR = 0.0
@@ -469,11 +527,85 @@ class Spatial : DspStage {
         return a + (b - a) * fr
     }
 
-    private fun readThiran(buf: FloatArray, writeIdx: Int, mask: Int, tapF: Double, thiran: ThiranAllPass1): Double {
-        val ti = floor(tapF - 0.5).toInt().coerceAtLeast(1)
-        val frac = (tapF - ti).coerceIn(0.45, 1.55)
-        val x = buf[(writeIdx - ti) and mask].toDouble()
-        return thiran.process(x, frac)
+    /** Starts the dedicated lock-free SPSC worker thread for off-audio-thread XTC Stereo-Dipole solves. */
+    fun startXtcWorker() {
+        if (!xtcWorkerRunning.compareAndSet(false, true)) return
+        val t = Thread({
+            var lastHandled = xtcReqSeq.get()
+            while (xtcWorkerRunning.get()) {
+                val curReq = xtcReqSeq.get()
+                if (curReq != lastHandled) {
+                    val fs = reqSdFs
+                    val kTaps = reqSdK
+                    val d = reqSdD
+                    val hx = reqSdHx
+                    val spk = reqSdSpk
+                    val calOffS = reqSdCal
+                    val isLand = reqSdLand
+                    val s8uCal = reqSdS8u
+                    val liveTracked = reqSdLive
+                    val roomVer = reqSdRoomVer
+                    val roomActive = reqSdRoomActive
+                    val roomBandCnt = reqSdRoomBandCount
+                    val rGen = reqResetGen
+                    val sym = computeStereoDipoleInto(
+                        fs = fs,
+                        kTaps = kTaps,
+                        d = d,
+                        hx = hx,
+                        spkHalf = spk,
+                        calOffS = calOffS,
+                        isLand = isLand,
+                        s8uCal = s8uCal,
+                        liveTracked = liveTracked,
+                        roomRegActive = roomActive,
+                        roomBandCount = roomBandCnt,
+                        roomRegBands = reqSdRoomBands,
+                        rAuto = wSdReL,
+                        pCross = wSdImL,
+                        aVec = wSdReR,
+                        aNew = wSdImR,
+                        hTmp = wSdHTmp,
+                        outHL = wSdOutL,
+                        outHR = wSdOutR,
+                    )
+                    wSdOutK = kTaps
+                    wSdOutSym = sym
+                    wSdOutResetGen = rGen
+                    wSdOutD = d
+                    wSdOutHx = hx
+                    wSdOutSpk = spk
+                    wSdOutCal = calOffS
+                    wSdOutLand = if (isLand) 1 else 0
+                    wSdOutS8u = if (s8uCal) 1 else 0
+                    wSdOutLive = if (liveTracked) 1 else 0
+                    wSdOutRoomVer = roomVer
+                    lastHandled = curReq
+                    xtcDoneSeq.set(curReq)
+                } else {
+                    LockSupport.parkNanos(2_000_000L)
+                }
+            }
+        }, "Aura-XTC-Solver")
+        t.isDaemon = true
+        t.priority = Thread.NORM_PRIORITY - 1
+        xtcWorkerThread = t
+        t.start()
+    }
+
+    /** Cleanly stops the off-audio-thread XTC Stereo-Dipole worker thread. */
+    fun shutdownXtcWorker() {
+        xtcWorkerRunning.set(false)
+        val t = xtcWorkerThread
+        xtcWorkerThread = null
+        if (t != null) {
+            LockSupport.unpark(t)
+            try {
+                t.join(150L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     /**
@@ -584,18 +716,23 @@ class Spatial : DspStage {
         if (changed) sdRoomRegVersion++
     }
 
-    private fun evalRoomRegAtHz(fHz: Double): Double {
-        if (!sdRoomRegActive || fHz < 120.0 || fHz > 4200.0) return 0.0
-        val freqs = if (sdRoomBandCount == 9) sdRoomFreqs9 else sdRoomFreqs5
-        val last = sdRoomBandCount - 1
-        if (fHz <= freqs[0]) return sdRoomRegBands[0]
-        if (fHz >= freqs[last]) return sdRoomRegBands[last]
+    private fun evalRoomRegAtHz(
+        fHz: Double,
+        roomRegActive: Boolean,
+        roomBandCount: Int,
+        roomRegBands: DoubleArray,
+    ): Double {
+        if (!roomRegActive || fHz < 120.0 || fHz > 4200.0) return 0.0
+        val freqs = if (roomBandCount == 9) sdRoomFreqs9 else sdRoomFreqs5
+        val last = roomBandCount - 1
+        if (fHz <= freqs[0]) return roomRegBands[0]
+        if (fHz >= freqs[last]) return roomRegBands[last]
         var idx = 0
         while (idx < last - 1 && fHz > freqs[idx + 1]) idx++
         val f0 = freqs[idx]
         val f1 = freqs[idx + 1]
         val t = (ln(fHz / f0) / ln(f1 / f0)).coerceIn(0.0, 1.0)
-        return sdRoomRegBands[idx] * (1.0 - t) + sdRoomRegBands[idx + 1] * t
+        return roomRegBands[idx] * (1.0 - t) + roomRegBands[idx + 1] * t
     }
 
     /**
@@ -699,6 +836,7 @@ class Spatial : DspStage {
      * solved via Levinson-Durbin (`64` taps <=50 kHz, `128` taps >50 kHz; zero allocations in render loop).
      * Exact acoustic parity with WebView `_buildXtcStereoDipole`, plus Tab S8 Ultra side-firing baffle diffraction
      * and live-head-tracked off-axis regularization tightening when `liveTracked = true`.
+     * Direct calls (prepare() / unit tests) write straight to [sdHL]/[sdHR] deterministically.
      */
     internal fun rebuildXtcStereoDipole(
         d: Double,
@@ -709,10 +847,64 @@ class Spatial : DspStage {
         s8uCal: Boolean,
         liveTracked: Boolean = false,
     ) {
-        val fs = sampleRateHz
+        sdSym = computeStereoDipoleInto(
+            fs = sampleRateHz,
+            kTaps = sdK,
+            d = d,
+            hx = hx,
+            spkHalf = spkHalf,
+            calOffS = calOffS,
+            isLand = isLand,
+            s8uCal = s8uCal,
+            liveTracked = liveTracked,
+            roomRegActive = sdRoomRegActive,
+            roomBandCount = sdRoomBandCount,
+            roomRegBands = sdRoomRegBands,
+            rAuto = sdReL,
+            pCross = sdImL,
+            aVec = sdReR,
+            aNew = sdImR,
+            hTmp = sdHTmp,
+            outHL = sdHL,
+            outHR = sdHR,
+        )
+        sdXfadePos = sdXfadeLen
+        sdD = d; sdHx = hx; sdSpk = spkHalf; sdCal = calOffS
+        sdLand = if (isLand) 1 else 0
+        sdS8uCal = if (s8uCal) 1 else 0
+        sdLive = if (liveTracked) 1 else 0
+        sdRoomVer = sdRoomRegVersion
+        sdReqD = sdD; sdReqHx = sdHx; sdReqSpk = sdSpk; sdReqCal = sdCal
+        sdReqLand = sdLand; sdReqS8uCal = sdS8uCal; sdReqLive = sdLive; sdReqRoomVer = sdRoomVer
+    }
+
+    /**
+     * Thread-safe, zero-allocation Wiener-Hopf Stereo-Dipole FIR solver using caller-owned scratch arrays.
+     * Returns `true` if symmetric (`outHL == outHR`).
+     */
+    private fun computeStereoDipoleInto(
+        fs: Double,
+        kTaps: Int,
+        d: Double,
+        hx: Double,
+        spkHalf: Double,
+        calOffS: Double,
+        isLand: Boolean,
+        s8uCal: Boolean,
+        liveTracked: Boolean,
+        roomRegActive: Boolean,
+        roomBandCount: Int,
+        roomRegBands: DoubleArray,
+        rAuto: DoubleArray,
+        pCross: DoubleArray,
+        aVec: DoubleArray,
+        aNew: DoubleArray,
+        hTmp: DoubleArray,
+        outHL: FloatArray,
+        outHR: FloatArray,
+    ): Boolean {
         val m = 256
         val halfM = 128
-        val kTaps = sdK
         val invM = 1.0 / m
         val c = 343.0
         val a = 0.0875
@@ -761,10 +953,6 @@ class Spatial : DspStage {
 
         val cosT = SD_COS_T
         val sinT = SD_SIN_T
-        val rAuto = sdReL
-        val pCross = sdImL
-        val aVec = sdReR
-        val aNew = sdImR
 
         fun solveChan(
             alD: Double,
@@ -820,7 +1008,11 @@ class Spatial : DspStage {
                 val wLoIn = smoothStep(245.0, 390.0, f)
                 val wHiOut = smoothStep(fHiS, fHiE, f)
                 val wSep = caus * wLoIn * (1.0 - wHiOut) * sepTrackBoost
-                val roomReg = if (sdRoomRegActive) evalRoomRegAtHz(f) * wLoIn * (1.0 - wHiOut) else 0.0
+                val roomReg = if (roomRegActive) {
+                    evalRoomRegAtHz(f, roomRegActive, roomBandCount, roomRegBands) * wLoIn * (1.0 - wHiOut)
+                } else {
+                    0.0
+                }
                 val wReg = (0.0020 * wSep + regLo * (1.0 - smoothStep(230.0, 660.0, f))) * regTrackScale +
                     0.24 * (1.0 - wLoIn) + 0.72 * wHiOut + roomReg
                 val wCol = 0.009 * wSep + 0.85 * smoothStep(1750.0, 2220.0, f)
@@ -842,7 +1034,6 @@ class Spatial : DspStage {
                 pCross[n] *= invM
             }
             var e = if (rAuto[0] > 1e-12) rAuto[0] else 1e-12
-            val hTmp = sdHTmp
             hTmp[0] = pCross[0] / e
             aVec[0] = 1.0
             for (ord in 1 until kTaps) {
@@ -864,18 +1055,13 @@ class Spatial : DspStage {
             for (n in 0 until kTaps) outH[n] = hTmp[n].toFloat()
         }
 
-        sdSym = isSym
-        solveChan(al00, g00, t00, al01, g01, t01, az1, calOffL, causalL, sdHL)
+        solveChan(al00, g00, t00, al01, g01, t01, az1, calOffL, causalL, outHL)
         if (isSym) {
-            sdHL.copyInto(sdHR, 0, 0, kTaps)
+            outHL.copyInto(outHR, 0, 0, kTaps)
         } else {
-            solveChan(al11, g11, t11, al10, g10, t10, az0, calOffR, causalR, sdHR)
+            solveChan(al11, g11, t11, al10, g10, t10, az0, calOffR, causalR, outHR)
         }
-        sdD = d; sdHx = hx; sdSpk = spkHalf; sdCal = calOffS
-        sdLand = if (isLand) 1 else 0
-        sdS8uCal = if (s8uCal) 1 else 0
-        sdLive = if (liveTracked) 1 else 0
-        sdRoomVer = sdRoomRegVersion
+        return isSym
     }
 
     override fun process(frame: DspFrame) {
@@ -1253,8 +1439,8 @@ class Spatial : DspStage {
             val panSrcR = if (frame.hasDiscreteMultichannel) frame.frontR + 0.7 * frame.surR else frame.sigR
             val pwrL = panSrcL * panSrcL
             val pwrR = panSrcR * panSrcR
-            erPanEnvL += erPanRel * (pwrL - erPanEnvL)
-            erPanEnvR += erPanRel * (pwrR - erPanEnvR)
+            erPanEnvL += (if (pwrL > erPanEnvL) erPanAtk else erPanRel) * (pwrL - erPanEnvL)
+            erPanEnvR += (if (pwrR > erPanEnvR) erPanAtk else erPanRel) * (pwrR - erPanEnvR)
             val panSum = erPanEnvL + erPanEnvR
             val panInst = if (panSum > 1e-10) ((erPanEnvL - erPanEnvR) / panSum).coerceIn(-1.0, 1.0) else 0.0
             val vocErMod = 1.0 - 0.65 * vocGate
@@ -1294,12 +1480,12 @@ class Spatial : DspStage {
         val rawEarlyL: Double
         val rawEarlyR: Double
         if (spkNext) {
-            val ipsiL1 = readThiran(reflBufL, reflWriteIdx, mask, curTapL1, erThiranL1)
-            val contraL2 = readThiran(reflBufR, reflWriteIdx, mask, curTapL2, erThiranL2)
-            val ipsiL3 = readThiran(reflBufL, reflWriteIdx, mask, curTapL3, erThiranL3)
-            val ipsiR1 = readThiran(reflBufR, reflWriteIdx, mask, curTapR1, erThiranR1)
-            val contraR2 = readThiran(reflBufL, reflWriteIdx, mask, curTapR2, erThiranR2)
-            val ipsiR3 = readThiran(reflBufR, reflWriteIdx, mask, curTapR3, erThiranR3)
+            val ipsiL1 = readHermite4(reflBufL, reflWriteIdx, mask, curTapL1)
+            val contraL2 = readHermite4(reflBufR, reflWriteIdx, mask, curTapL2)
+            val ipsiL3 = readHermite4(reflBufL, reflWriteIdx, mask, curTapL3)
+            val ipsiR1 = readHermite4(reflBufR, reflWriteIdx, mask, curTapR1)
+            val contraR2 = readHermite4(reflBufL, reflWriteIdx, mask, curTapR2)
+            val ipsiR3 = readHermite4(reflBufR, reflWriteIdx, mask, curTapR3)
             erContraLpL += erContraLpA * (contraL2 - erContraLpL)
             erContraLpR += erContraLpA * (contraR2 - erContraLpR)
             rawEarlyL = ipsiL1 * 0.56 + erContraLpL * 0.24 - ipsiL3 * 0.22
@@ -1311,12 +1497,12 @@ class Spatial : DspStage {
         } else if (isNextOrCustom) {
             erAirLpL *= 0.98; erAirLpR *= 0.98
             erContraLpL *= 0.98; erContraLpR *= 0.98
-            tmpErL = readThiran(reflBufL, reflWriteIdx, mask, curTapL1, erThiranL1) * 0.48 +
-                readThiran(reflBufR, reflWriteIdx, mask, curTapL2, erThiranL2) * 0.32 -
-                readThiran(reflBufL, reflWriteIdx, mask, curTapL3, erThiranL3) * 0.20
-            tmpErR = readThiran(reflBufR, reflWriteIdx, mask, curTapR1, erThiranR1) * 0.48 -
-                readThiran(reflBufL, reflWriteIdx, mask, curTapR2, erThiranR2) * 0.32 +
-                readThiran(reflBufR, reflWriteIdx, mask, curTapR3, erThiranR3) * 0.20
+            tmpErL = readHermite4(reflBufL, reflWriteIdx, mask, curTapL1) * 0.48 +
+                readHermite4(reflBufR, reflWriteIdx, mask, curTapL2) * 0.32 -
+                readHermite4(reflBufL, reflWriteIdx, mask, curTapL3) * 0.20
+            tmpErR = readHermite4(reflBufR, reflWriteIdx, mask, curTapR1) * 0.48 -
+                readHermite4(reflBufL, reflWriteIdx, mask, curTapR2) * 0.32 +
+                readHermite4(reflBufR, reflWriteIdx, mask, curTapR3) * 0.20
         } else {
             erAirLpL *= 0.98; erAirLpR *= 0.98
             erContraLpL *= 0.98; erContraLpR *= 0.98
@@ -1354,17 +1540,38 @@ class Spatial : DspStage {
         } else {
             1.0
         }
-        val fdnInput = if (spkNext && (frame.stemAmbMaskDiffuse > 0.05 || frame.stemAmb > 0.05 || frame.stemMusic > 0.20)) {
+        val dryFdnIn: Double
+        val specFdnIn: Double
+        val olaDelay = frame.stftOlaDelaySamples.coerceIn(0, fdnScaleMask)
+        if (spkNext && (frame.stemAmbMaskDiffuse > 0.05 || frame.stemAmb > 0.05 || frame.stemMusic > 0.20)) {
             val fdnSpecBlend = (0.92 * smoothStep(0.08, 0.36, max(max(frame.stemAmb, frame.stemAmbDiffSimult), 0.70 * frame.stemMusic * (1.0 - 0.85 * frame.stemVoice)))).coerceIn(0.0, 0.92)
             val soloVoiceAtten = 1.0 - 0.72 * smoothStep(0.32, 0.72, frame.stemVoice * (1.0 - 0.70 * frame.stemMusic))
-            val specAmb = if (frame.hasDiscreteMultichannel) surDiff else frame.stemAmbAudio
-            ((sideOut + surDiff) * (1.0 - fdnSpecBlend) + specAmb * fdnSpecBlend) * soloVoiceAtten * trLockF * cohDiffuseF
+            val commonScale = soloVoiceAtten * trLockF * cohDiffuseF
+            fdnScaleBuf[fdnScaleW] = commonScale.toFloat()
+            val delayedScale = if (olaDelay > 0) fdnScaleBuf[(fdnScaleW - olaDelay) and fdnScaleMask].toDouble() else commonScale
+            if (frame.hasDiscreteMultichannel) {
+                // Discrete surround bed is already 0 ms latency -> stays aligned with sideOut inside fdnPreBuf
+                dryFdnIn = ((sideOut + surDiff) * (1.0 - fdnSpecBlend) + surDiff * fdnSpecBlend) * commonScale
+                specFdnIn = 0.0
+            } else {
+                // Align 21.3 ms STFT OLA stemAmbAudio & its gating envelope with 22.0 ms fdnPreTap (zero comb echo)
+                dryFdnIn = (sideOut + surDiff) * (1.0 - fdnSpecBlend) * commonScale
+                specFdnIn = frame.stemAmbAudio * fdnSpecBlend * delayedScale
+            }
         } else {
-            (sideOut + surDiff) * trLockF * cohDiffuseF
+            val commonScale = trLockF * cohDiffuseF
+            fdnScaleBuf[fdnScaleW] = commonScale.toFloat()
+            dryFdnIn = (sideOut + surDiff) * commonScale
+            specFdnIn = 0.0
         }
-        fdnPreBuf[fdnPreW] = fdnInput.toFloat()
-        val preDelayed = fdnPreBuf[(fdnPreW - fdnPreTap) and fdnPreMask].toDouble()
+        fdnScaleW = (fdnScaleW + 1) and fdnScaleMask
+        fdnPreBuf[fdnPreW] = dryFdnIn.toFloat()
+        fdnSpecPreBuf[fdnSpecPreW] = specFdnIn.toFloat()
+        val specResidualTap = (fdnPreTap - olaDelay).coerceIn(0, fdnSpecPreMask)
+        val preDelayed = fdnPreBuf[(fdnPreW - fdnPreTap) and fdnPreMask].toDouble() +
+            fdnSpecPreBuf[(fdnSpecPreW - specResidualTap) and fdnSpecPreMask].toDouble()
         fdnPreW = (fdnPreW + 1) and fdnPreMask
+        fdnSpecPreW = (fdnSpecPreW + 1) and fdnSpecPreMask
         val fdnAirOpen = (0.45 + 0.55 * max(frame.sceneCrescendo, effMusicBloom) -
             0.55 * max(frame.sceneIntimacy, vocGate * (1.0 - effMusicBloom))).coerceIn(0.0, 1.0)
         val dynFdnAirA = fdnAirLpMinA + fdnAirOpen * (fdnAirLpMaxA - fdnAirLpMinA)
@@ -1381,10 +1588,10 @@ class Spatial : DspStage {
 
         val d0 = fdnBuf0[(fdnW - fdnD0) and fdnMask].toDouble()
         val d1 = fdnBuf1[(fdnW - fdnD1) and fdnMask].toDouble()
-        val d2 = readThiran(fdnBuf2, fdnW, fdnMask, fdnD2 + modOff, fdnModThiran2)
+        val d2 = readHermite4(fdnBuf2, fdnW, fdnMask, fdnD2 + modOff)
         val d3 = fdnBuf3[(fdnW - fdnD3) and fdnMask].toDouble()
         val d4 = fdnBuf4[(fdnW - fdnD4) and fdnMask].toDouble()
-        val d5 = readThiran(fdnBuf5, fdnW, fdnMask, fdnD5 - modOff, fdnModThiran5)
+        val d5 = readHermite4(fdnBuf5, fdnW, fdnMask, fdnD5 - modOff)
         val d6 = fdnBuf6[(fdnW - fdnD6) and fdnMask].toDouble()
         val d7 = fdnBuf7[(fdnW - fdnD7) and fdnMask].toDouble()
 
@@ -1445,7 +1652,7 @@ class Spatial : DspStage {
         sfxEff: Double,
         sfxBodyPure: Double,
     ) {
-        val useStereoDipole = frame.isNextOrCustom && !frame.isExternalEffective && frame.qualityTier < 2
+        val useStereoDipole = frame.isNextOrCustom && !frame.isExternalEffective
         if (!useStereoDipole) {
             if (sdActiveDirty) {
                 sdBuf.fill(0f); sdW = 0; sdActiveDirty = false
@@ -1462,6 +1669,7 @@ class Spatial : DspStage {
             1.0
         }
         xtcOffAxisFade += xtcOffAxisAlpha * (xtcOffAxisTarget - xtcOffAxisFade)
+        sdXtcHiFadeSm += geomTapAlpha * (frame.xtcHiCpuFade - sdXtcHiFadeSm)
 
         val sideForXtc = sideXtcHp.process(sideOut)
         val sfxXtcMul = 1.0 + l10.SFX_XTC_PROJ_BOOST * (1.0 - 0.60 * smoothStep(0.10, 0.30, frame.stemVoice)) * sfxEff
@@ -1471,6 +1679,23 @@ class Spatial : DspStage {
         val xtcAddR: Double
         if (effXtcMix > 1e-4) {
             sdActiveDirty = true
+            // Poll off-audio-thread Stereo-Dipole worker completion (lock-free, zero alloc)
+            val doneSeq = xtcDoneSeq.get()
+            if (doneSeq != xtcConsumedSeq) {
+                xtcConsumedSeq = doneSeq
+                if (wSdOutK == sdK && wSdOutResetGen == xtcResetGen.get()) {
+                    sdHL.copyInto(sdHLPrev, 0, 0, sdK)
+                    sdHR.copyInto(sdHRPrev, 0, 0, sdK)
+                    sdPrevSym = sdSym
+                    wSdOutL.copyInto(sdHL, 0, 0, sdK)
+                    wSdOutR.copyInto(sdHR, 0, 0, sdK)
+                    sdSym = wSdOutSym
+                    sdD = wSdOutD; sdHx = wSdOutHx; sdSpk = wSdOutSpk; sdCal = wSdOutCal
+                    sdLand = wSdOutLand; sdS8uCal = wSdOutS8u; sdLive = wSdOutLive; sdRoomVer = wSdOutRoomVer
+                    sdXfadePos = 0
+                }
+            }
+
             val d = frame.distMeters.coerceIn(0.30, 1.10)
             val spk = frame.spkHalfMeters.coerceIn(0.065, 0.22)
             val isLand = frame.isLandscape
@@ -1491,11 +1716,61 @@ class Spatial : DspStage {
             val s8uI = if (s8uCal) 1 else 0
             val liveTracked = frame.liveHeadActive && frame.liveFaceDetected
             val liveI = if (liveTracked) 1 else 0
-            if (sdD < 0.0 || abs(d - sdD) > 0.005 || abs(hxEff - sdHx) > 0.002 ||
-                abs(spk - sdSpk) > 0.002 || abs(calOffS - sdCal) > 2e-6 ||
-                landI != sdLand || s8uI != sdS8uCal || liveI != sdLive || sdRoomVer != sdRoomRegVersion
-            ) {
-                rebuildXtcStereoDipole(d, hxEff, spk, calOffS, isLand, s8uCal, liveTracked)
+            val paramsChanged = sdReqD < 0.0 || abs(d - sdReqD) > 0.005 || abs(hxEff - sdReqHx) > 0.002 ||
+                abs(spk - sdReqSpk) > 0.002 || abs(calOffS - sdReqCal) > 2e-6 ||
+                landI != sdReqLand || s8uI != sdReqS8uCal || liveI != sdReqLive || sdReqRoomVer != sdRoomRegVersion
+            if (paramsChanged) {
+                sdReqD = d; sdReqHx = hxEff; sdReqSpk = spk; sdReqCal = calOffS
+                sdReqLand = landI; sdReqS8uCal = s8uI; sdReqLive = liveI; sdReqRoomVer = sdRoomRegVersion
+                if (xtcWorkerRunning.get() && sdD >= 0.0) {
+                    reqSdFs = sampleRateHz
+                    reqSdK = sdK
+                    reqSdD = d
+                    reqSdHx = hxEff
+                    reqSdSpk = spk
+                    reqSdCal = calOffS
+                    reqSdLand = isLand
+                    reqSdS8u = s8uCal
+                    reqSdLive = liveTracked
+                    reqSdRoomVer = sdRoomRegVersion
+                    reqSdRoomActive = sdRoomRegActive
+                    reqSdRoomBandCount = sdRoomBandCount
+                    reqResetGen = xtcResetGen.get()
+                    sdRoomRegBands.copyInto(reqSdRoomBands, 0, 0, 9)
+                    xtcReqSeq.incrementAndGet()
+                    LockSupport.unpark(xtcWorkerThread)
+                } else {
+                    val hadPrev = sdD >= 0.0
+                    if (hadPrev) {
+                        sdHL.copyInto(sdHLPrev, 0, 0, sdK)
+                        sdHR.copyInto(sdHRPrev, 0, 0, sdK)
+                        sdPrevSym = sdSym
+                    }
+                    sdSym = computeStereoDipoleInto(
+                        fs = sampleRateHz,
+                        kTaps = sdK,
+                        d = d,
+                        hx = hxEff,
+                        spkHalf = spk,
+                        calOffS = calOffS,
+                        isLand = isLand,
+                        s8uCal = s8uCal,
+                        liveTracked = liveTracked,
+                        roomRegActive = sdRoomRegActive,
+                        roomBandCount = sdRoomBandCount,
+                        roomRegBands = sdRoomRegBands,
+                        rAuto = sdReL,
+                        pCross = sdImL,
+                        aVec = sdReR,
+                        aNew = sdImR,
+                        hTmp = sdHTmp,
+                        outHL = sdHL,
+                        outHR = sdHR,
+                    )
+                    sdD = d; sdHx = hxEff; sdSpk = spk; sdCal = calOffS
+                    sdLand = landI; sdS8uCal = s8uI; sdLive = liveI; sdRoomVer = sdRoomRegVersion
+                    sdXfadePos = if (hadPrev) 0 else sdXfadeLen
+                }
             }
 
             val sw = sdW
@@ -1516,12 +1791,32 @@ class Spatial : DspStage {
                     convR += sdHR[k] * v
                 }
             }
+            if (sdXfadePos < sdXfadeLen) {
+                var prevL = 0.0
+                var prevR = 0.0
+                if (sdPrevSym) {
+                    for (k in 0 until sk) {
+                        prevL += sdHLPrev[k] * sdBuf[(sw - k) and sm]
+                    }
+                    prevR = prevL
+                } else {
+                    for (k in 0 until sk) {
+                        val v = sdBuf[(sw - k) and sm].toDouble()
+                        prevL += sdHLPrev[k] * v
+                        prevR += sdHRPrev[k] * v
+                    }
+                }
+                val xf = sdXfadePos.toDouble() / sdXfadeLen.toDouble()
+                convL = prevL + xf * (convL - prevL)
+                convR = prevR + xf * (convR - prevR)
+                sdXfadePos++
+            }
             sdW = (sw + 1) and sm
 
             val sdVocD = max(vocGate, 0.72 * frame.stemVoice)
             val sdVocScale = 1.0 - l5.XTC_VOC_DUCK * sdVocD
             val musicXtcEase = 1.0 - DspTuning.L9_MusicPure.XTC_HI_EASE * frame.musicPureScore
-            val hiFade = frame.xtcHiCpuFade * xtcOffAxisFade * musicXtcEase
+            val hiFade = sdXtcHiFadeSm * xtcOffAxisFade * musicXtcEase
             val sfxCrackBoost = 1.0 + 0.38 * sfxEff * (0.60 + 0.40 * frame.stemSfxCrack)
             val sdDrive = (effXtcMix * 1.45).coerceAtMost(1.0) * sdVocScale * xtcOffAxisFade * (1.0 + 0.14 * sfxBodyPure)
 
@@ -1533,7 +1828,8 @@ class Spatial : DspStage {
             xtcPresAirLp1 += xtcPresAirA * (hp2 - xtcPresAirLp1)
             xtcPresAirLp2 += xtcPresAirA * (xtcPresAirLp1 - xtcPresAirLp2)
             val hiHeadScale = if (hasExplicitHx) 1.0 + 0.65 * smoothStep(0.03, 0.14, abs(hxRaw)) else 1.0
-            val hiProj = 1.55 * hiHeadScale * effXtcMix * sfxCrackBoost * sdVocScale * hiFade * xtcPresAirLp2
+            val sysCompatHiProjMul = if (frame.systemDspCompat) 0.40 else 1.0
+            val hiProj = 1.55 * sysCompatHiProjMul * hiHeadScale * effXtcMix * sfxCrackBoost * sdVocScale * hiFade * xtcPresAirLp2
 
             val ildMulL = if (!hasExplicitHx && abs(frame.xtcIldL - frame.xtcIldR) > 0.01) frame.xtcIldL else 1.0
             val ildMulR = if (!hasExplicitHx && abs(frame.xtcIldL - frame.xtcIldR) > 0.01) frame.xtcIldR else 1.0
@@ -1693,12 +1989,8 @@ class Spatial : DspStage {
             xtcLoLpL *= 0.98
             xtcLoLpR *= 0.98
             xtcLoRecLpState *= 0.98
-            xtcBufL[xtcW] = 0f
-            xtcBufR[xtcW] = 0f
             xtcFirBufL[xtcFirW] = 0f
             xtcFirBufR[xtcFirW] = 0f
-            xtcLpL *= 0.98
-            xtcLpR *= 0.98
             xtcPresHpLp1 *= 0.98
             xtcPresHpLp2 *= 0.98
             xtcPresAirLp1 *= 0.98

@@ -149,6 +149,8 @@
       "truePeakCeilDbtp": -1.17,
       "truePeakCeilLin": 0.874,
       "lookaheadMs": 2.0,
+      "lookaheadMsWeb": 2.0,
+      "lookaheadMsNative": 1.5,
       "limFastRelMs": 20.0,
       "limSlowRelMs": 250.0,
       "limHoldTransitionMs": 15.0,
@@ -199,7 +201,7 @@
     },
     "L10_neural4Stem": {
       "modelAsset": "aura/aura_stem4_int8.onnx",
-      "bands": 16,
+      "bands": 24,
       "stems": 4,
       "hiddenDim": 96,
       "causalLatencyMs": 16.0,

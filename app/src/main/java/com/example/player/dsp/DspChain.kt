@@ -108,8 +108,8 @@ class DspChain {
         frame.hImpact = 0.0
         frame.hRelSm = 0.0
         frame.quietFloorGate = 1.0
+        frame.stftOlaDelaySamples = 0
         frame.stftOrchComplex = 0.0
-        frame.stftCohObj = 0.0
         frame.stftCohObj = 0.0
         frame.stageBloom = 0.0
         frame.stemVoice = 0.0
@@ -139,10 +139,12 @@ class DspChain {
 
     fun attachAndroidContext(context: android.content.Context) {
         stft.neuralSeparator.attachAndroidContext(context)
+        spatial.startXtcWorker()
     }
 
     fun shutdown() {
         stft.neuralSeparator.shutdown()
+        spatial.shutdownXtcWorker()
     }
 
     fun invalidateFilterCache() {
@@ -229,6 +231,7 @@ class DspChain {
         effAmb: Double,
         voiceSetting: Double,
         reducedCpuTier: Boolean,
+        heritageEnabled: Boolean = true,
     ) {
         val f = frame
         f.rawL = rawL
@@ -295,6 +298,7 @@ class DspChain {
             val qfTgt = smoothStep(l1.QUIET_FLOOR_LO_LIN, l1.QUIET_FLOOR_HI_LIN, quietFloorEnv)
             quietFloorGateSm += (if (qfTgt > quietFloorGateSm) quietFloorAtk else quietFloorRel) * (qfTgt - quietFloorGateSm)
             f.quietFloorGate = quietFloorGateSm
+            f.stftOlaDelaySamples = stft.vfN
         } else {
             f.sigL = rawL
             f.sigR = rawR
@@ -304,7 +308,6 @@ class DspChain {
             f.stftCenterPurity = 1.0
             f.stftHarmonicity = 0.0
             f.stftCoherence = 1.0
-            f.stftCohObj = 0.0
             f.stftCohObj = 0.0
             f.stftSpeakerChange = 0.0
             f.stftSyllabicMod = 0.0
@@ -337,6 +340,7 @@ class DspChain {
             f.stemAmbAudio = 0.0
             f.stemBassNonVocAudio = 0.0
             f.quietFloorGate = 1.0
+            f.stftOlaDelaySamples = 0
         }
 
         if (f.isNextOrCustom && f.hasDiscreteMultichannel) {
@@ -347,8 +351,8 @@ class DspChain {
             f.side = (f.sigL - f.sigR) * 0.5
         }
 
-        // [LOOP 1B] Next 11 Heritage smooth parity envelopes (strictly NEXT speakers only; 0.0 on V66/CURRENT/CUSTOM/HP)
-        val isHeritage = (f.calMode == AuraCalMode.NEXT && !f.isExternalEffective)
+        // [LOOP 1B] Next 11 Heritage smooth parity envelopes (strictly NEXT speakers only when heritageEnabled; 0.0 elsewhere)
+        val isHeritage = (f.calMode == AuraCalMode.NEXT && !f.isExternalEffective && heritageEnabled)
         f.heritageActive = isHeritage
         if (isHeritage) {
             val lAbs = kotlin.math.abs(rawL)

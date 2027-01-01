@@ -387,6 +387,7 @@ class DspFrame {
     var barkDuckHiMid: Double = 0.0
     var stftOrchComplex: Double = 0.0
     var quietFloorGate: Double = 1.0
+    var stftOlaDelaySamples: Int = 0
 
     // Discrete 5.1 / 6.1 / 7.1 stems (zero-alloc; BS.775-scaled; active only when inCh >= 6 && isNextOrCustom)
     var hasDiscreteMultichannel: Boolean = false

@@ -22,6 +22,8 @@ class VocalPlane : DspStage {
     private val midBreathAir = MonoBiquad()
     private val midEmoHarshGuard = MonoBiquad()
     private val midSpeechBand = MonoBiquad()
+    // Complementary 1.85 kHz formant presence band (Next/Custom only) for female/soft high-formant voices
+    private val midSpeechPresBand = MonoBiquad()
     private val midVocalRefHp = MonoBiquad()
     private val sideVocalRefHp = MonoBiquad()
     // Aura Next speakers-only realistic voice texture: level-invariant even-order grain (0 dB compression),
@@ -140,6 +142,7 @@ class VocalPlane : DspStage {
         phraseEnvAtk = 1.0 - exp(-1.0 / (sampleRateHz * 0.220))
         phraseEnvRel = 1.0 - exp(-1.0 / (sampleRateHz * 0.450))
         midSpeechBand.setBandPass(sampleRateHz, l1.SPEECH_BP_HZ, l1.SPEECH_BP_Q)
+        midSpeechPresBand.setBandPass(sampleRateHz, 1850.0, 0.85)
         midVocalRefHp.setHighPass(sampleRateHz, l1.SPEECH_HPF_HZ, 0.7071)
         sideVocalRefHp.setHighPass(sampleRateHz, l1.SPEECH_HPF_HZ, 0.7071)
         midGrainBp.setBandPass(sampleRateHz, l1.GRAIN_BP_HZ, l1.GRAIN_BP_Q)
@@ -171,6 +174,7 @@ class VocalPlane : DspStage {
         midBreathAir.resetState()
         midEmoHarshGuard.resetState()
         midSpeechBand.resetState()
+        midSpeechPresBand.resetState()
         midVocalRefHp.resetState()
         sideVocalRefHp.resetState()
         midGrainBp.resetState()
@@ -276,11 +280,15 @@ class VocalPlane : DspStage {
             abs(harshCutDb - tgtHarshCutDb) > 1e-4 ||
             abs(airFreqHz - tgtAirFreqHz) > 1.0
 
-        val chestApplied = if (lastAppliedChestBoostDb.isNaN()) baseChestGainDb else lastAppliedChestBoostDb + (baseChestGainDb - lastAppliedChestBoostDb).coerceIn(-0.5, 0.5)
-        val warmthApplied = if (lastAppliedWarmthBoostDb.isNaN()) look.warmthExtraDb else lastAppliedWarmthBoostDb + (look.warmthExtraDb - lastAppliedWarmthBoostDb).coerceIn(-0.5, 0.5)
         if (isNextOrCustom) {
-            midVoiceChest.setPeakingAnalogMatched(fs, l1.CHEST_HZ_NEXT, l1.CHEST_Q_NEXT, chestApplied)
-            midVoiceWarmth.setPeakingAnalogMatched(fs, l1.WARMTH_HZ, l1.WARMTH_Q_NEXT, warmthApplied)
+            if (lastAppliedChestBoostDb.isNaN()) {
+                midVoiceChest.setPeakingAnalogMatched(fs, l1.CHEST_HZ_NEXT, l1.CHEST_Q_NEXT, baseChestGainDb)
+                lastAppliedChestBoostDb = baseChestGainDb
+            }
+            if (lastAppliedWarmthBoostDb.isNaN()) {
+                midVoiceWarmth.setPeakingAnalogMatched(fs, l1.WARMTH_HZ, l1.WARMTH_Q_NEXT, look.warmthExtraDb)
+                lastAppliedWarmthBoostDb = look.warmthExtraDb
+            }
             midV66Clarity.setPeakingAnalogMatched(fs, l1.V66_CLARITY_HZ, l1.V66_CLARITY_Q, v66ClarityDb)
             midVoicePresence.setPeakingAnalogMatched(fs, l1.PRESENCE_HZ, l1.PRESENCE_Q, presenceGainDb)
             if (abs(lastAppliedCharPresDb) < 1e-4) {
@@ -289,6 +297,8 @@ class VocalPlane : DspStage {
             midBreathAir.setHighShelfAnalogMatched(fs, airFreqHz, breathGainDb)
             midEmoHarshGuard.setPeakingAnalogMatched(fs, l1.HARSH_GUARD_HZ, l1.HARSH_GUARD_Q, harshCutDb)
         } else {
+            val chestApplied = if (lastAppliedChestBoostDb.isNaN()) baseChestGainDb else lastAppliedChestBoostDb + (baseChestGainDb - lastAppliedChestBoostDb).coerceIn(-0.5, 0.5)
+            val warmthApplied = if (lastAppliedWarmthBoostDb.isNaN()) look.warmthExtraDb else lastAppliedWarmthBoostDb + (look.warmthExtraDb - lastAppliedWarmthBoostDb).coerceIn(-0.5, 0.5)
             midVoiceChest.setPeaking(fs, l1.CHEST_HZ, l1.CHEST_Q, chestApplied)
             midVoiceWarmth.setPeaking(fs, l1.WARMTH_HZ, l1.WARMTH_Q, warmthApplied)
             midV66Clarity.setPeaking(fs, l1.V66_CLARITY_HZ, l1.V66_CLARITY_Q, v66ClarityDb)
@@ -298,9 +308,9 @@ class VocalPlane : DspStage {
             }
             midBreathAir.setHighShelf(fs, airFreqHz, breathGainDb)
             midEmoHarshGuard.setPeaking(fs, l1.HARSH_GUARD_HZ, l1.HARSH_GUARD_Q, harshCutDb)
+            lastAppliedChestBoostDb = chestApplied
+            lastAppliedWarmthBoostDb = warmthApplied
         }
-        lastAppliedChestBoostDb = chestApplied
-        lastAppliedWarmthBoostDb = warmthApplied
     }
 
     companion object {
@@ -333,8 +343,13 @@ class VocalPlane : DspStage {
         centerPurityEnv += envAlpha * (instCenterPurity - centerPurityEnv)
 
         val speechSig = midSpeechBand.process(midVocalBand)
+        val absSpeechCue = if (frame.isNextOrCustom) {
+            max(abs(speechSig), 0.82 * abs(midSpeechPresBand.process(midVocalBand)))
+        } else {
+            abs(speechSig)
+        }
         midEnvSlow += envAlpha * (absMidVoc - midEnvSlow)
-        speechEnv += envAlpha * (abs(speechSig) + discreteCenterCue * 0.35 - speechEnv)
+        speechEnv += envAlpha * (absSpeechCue + discreteCenterCue * 0.35 - speechEnv)
 
         val speechProb = (((speechEnv / (midEnvSlow + 1e-4)) - l1.SPEECH_RATIO_FLOOR) * l1.SPEECH_RATIO_SLOPE).coerceIn(0.0, 1.0)
         val speechFloor = ((speechEnv - l1.SPEECH_LEVEL_FLOOR) / l1.SPEECH_LEVEL_SPAN).coerceIn(0.0, 1.0)
@@ -449,11 +464,7 @@ class VocalPlane : DspStage {
         // 3) Intimate 7.5-11.5 kHz breath air lift ducked smoothly during sibilance
         if (effNextOrCustom && !frame.isExternalEffective) {
             val nsVoicePure = frame.stemVoice * (1.0 - 0.85 * frame.stemMusic)
-            val gMixBase = if (frame.heritageActive) {
-                max(l1.GRAIN_MIX_HERITAGE, 0.018 * smoothStep(0.22, 0.58, nsVoicePure))
-            } else {
-                l1.GRAIN_MIX
-            }
+            val gMixBase = if (frame.heritageActive) l1.GRAIN_MIX_HERITAGE else l1.GRAIN_MIX
             val grainAdd = if (gMixBase > 1e-5) {
                 val grainSig = midGrainBp.process(mid)
                 val absG = abs(grainSig)
@@ -524,7 +535,7 @@ class VocalPlane : DspStage {
             val neuralMusicPure = frame.stemMusic * (1.0 - 0.85 * frame.stemVoice)
             val orchMix = when {
                 frame.isExternalEffective -> l1.ORCH_GRAIN_MIX_HP
-                frame.heritageActive -> max(l1.ORCH_GRAIN_MIX_HERITAGE, 0.024 * smoothStep(0.25, 0.60, neuralMusicPure))
+                frame.heritageActive -> l1.ORCH_GRAIN_MIX_HERITAGE
                 else -> l1.ORCH_GRAIN_MIX
             }
             val effOrchDrive = max(

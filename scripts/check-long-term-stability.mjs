@@ -239,7 +239,7 @@ const cleanSegs = [
 
 const CASES = [
   { label: "AuraNext None", mode: "next", her: true, look: 0, lk: NONE, maxAbJump: 2.0 },
-  { label: "AuraNext Emo ", mode: "next", her: true, look: 3, lk: EMO, maxAbJump: 5.0 },
+  { label: "AuraNext Emo ", mode: "next", her: true, look: 3, lk: EMO, maxAbJump: 2.0 },
   { label: "Custom   None", mode: "custom", her: true, look: 0, lk: NONE, maxAbJump: 2.5 },
 ];
 
@@ -271,13 +271,14 @@ for (const c of CASES) {
   passed++;
 }
 
-// 2. Three targeted 8s windows from real user recording Personnalis__6_77396a68.wav (L/R balanced)
-const p6Slices = readWavBalancedSlices("public/assets/aistudio/Personnalis__6_77396a68.wav", [
-  [2, 8],
-  [92, 8],
-  [132, 8],
-]);
-{
+// 2. Three targeted 8s windows from real user recording Personnalis__6_77396a68.wav (L/R balanced, optional hold-out)
+const p6RelPath = "public/assets/aistudio/Personnalis__6_77396a68.wav";
+if (fs.existsSync(path.join(ROOT, p6RelPath))) {
+  const p6Slices = readWavBalancedSlices(p6RelPath, [
+    [2, 8],
+    [92, 8],
+    [132, 8],
+  ]);
   const c = CASES[0];
   const proc = makeProc(Cls, c.mode, c.her);
   console.log(`\n[Personnalis_6] ${c.label}`);
@@ -297,6 +298,8 @@ const p6Slices = readWavBalancedSlices("public/assets/aistudio/Personnalis__6_77
   assert.ok(p6Spread <= 1.0, `P6 ${c.label}: dR spread ${p6Spread.toFixed(2)} dB > 1.0 dB`);
   assert.ok(p6Stats[2].ch > 0.01, `P6 ${c.label} 132-140s chest ${p6Stats[2].ch.toFixed(3)} <= 0.01`);
   passed++;
+} else {
+  console.log(`\n[Personnalis_6] Skipped (optional private hold-out WAV not present at ${p6RelPath}).`);
 }
 
 console.log(`\nAll ${passed} long-term stability checks passed.`);

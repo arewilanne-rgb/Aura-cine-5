@@ -521,6 +521,10 @@ class StftDialogueAnalyzer {
             var nsTonalCnt = 0
             var cohWeightedSum = 0.0
             var cohWeight = 1e-20
+            var formCohSum = 0.0
+            var formCohWeight = 1e-20
+            var eFormMid = 1e-20
+            var eFormDiff = 1e-20
             var centroidNum = 0.0
             var centroidDen = 1e-20
             var maxVocBinPwr = 0.0
@@ -573,8 +577,9 @@ class StftDialogueAnalyzer {
                 val pmS = aFlM * stftPmc[k] + bFlM * pmc + 1e-24
                 stftPmc[k] = pmS
                 val wv = stftWVoc[k]
-                val voiceFloorHold = (stftVocGate > 0.20 || prevVocGateSmooth > 0.20 ||
-                    (stftHarmonicity > 0.28 && stftCoherence > 0.55)) && wVocOff > 0.35 && wv > 0.0
+                val voiceFloorHold = (stftVocGate > 0.18 || prevVocGateSmooth > 0.18 ||
+                    (stftHarmonicity > 0.24 && stftCoherence > 0.42) ||
+                    (stftSyllabicMod > 0.14 && stftCoherence > 0.34)) && wVocOff > 0.30 && wv > 0.0
                 val fl = if (voiceFloorHold) stftFlC[k] else stftFlC[k] * flRise
                 val flCap = pmS * DspTuning.L2_StftDialogue.FLOOR_CAP_RATIO
                 stftFlC[k] = if (fl < flCap) fl else flCap
@@ -648,6 +653,13 @@ class StftDialogueAnalyzer {
                     val weight = pmS * wv
                     cohWeightedSum += coher * weight
                     cohWeight += weight
+                    if (fHz in 340.0..2800.0) {
+                        val formSalW = weight * (0.25 + 0.75 * stftSpC[k])
+                        formCohSum += coher * formSalW
+                        formCohWeight += formSalW
+                        eFormMid += pmc * (0.25 + 0.75 * stftSpC[k])
+                        eFormDiff += pmr * af * (0.25 + 0.75 * stftSpC[k])
+                    }
                     centroidNum += (k * binHz) * weight
                     centroidDen += weight
                     if (pmS > maxVocBinPwr) maxVocBinPwr = pmS
@@ -694,21 +706,6 @@ class StftDialogueAnalyzer {
             } else {
                 stftCohObj = 0.0
             }
-            if (useCovPae) {
-                val cohObjInst = eCohObj / (eCohObj + eDiffObj + 1e-12)
-                stftCohObj += aCohObj * (cohObjInst - stftCohObj)
-                val kPsiLo = max(1, (250.0 / binHz + 0.5).toInt())
-                for (k in 0 until min(kPsiLo, h)) stftPsiSm[k] = 1.0
-                if (kPsiLo < h) {
-                    stftPsiSm[kPsiLo] = stftPsi[kPsiLo]
-                    for (k in (kPsiLo + 1) until (h - 1)) {
-                        stftPsiSm[k] = 0.2 * stftPsi[k - 1] + 0.6 * stftPsi[k] + 0.2 * stftPsi[k + 1]
-                    }
-                    if (h - 1 > kPsiLo) stftPsiSm[h - 1] = stftPsi[h - 1]
-                }
-            } else {
-                stftCohObj = 0.0
-            }
 
             // F0 / Harmonicity comb estimator on centered spectrum stftPmc[k]
             var bestCombRatio = 0.5
@@ -720,14 +717,23 @@ class StftDialogueAnalyzer {
                     val f0 = f0CandidatesHz[c]
                     var harmSum = 0.0
                     var troughSum = 0.0
-                    for (m in 1..5) {
+                    // At 46.875 Hz/bin (N=1024 @ 48 kHz), f0 < 131 Hz places trough tk adjacent to hk:
+                    // avoid letting [hk-1..hk+1] overlap tk and extend to 7 harmonics to resolve low male voices.
+                    val resolvedSpacing = f0 >= 2.8 * binHz
+                    val maxHarm = if (resolvedSpacing) 5 else 7
+                    for (m in 1..maxHarm) {
                         val hk = ((m * f0) / binHz + 0.5).toInt()
                         if (hk in 1 until (h - 1)) {
-                            harmSum += max(stftPmc[hk], max(stftPmc[hk - 1], stftPmc[hk + 1]))
+                            harmSum += if (resolvedSpacing) {
+                                max(stftPmc[hk], max(stftPmc[hk - 1], stftPmc[hk + 1]))
+                            } else {
+                                stftPmc[hk]
+                            }
                         }
-                        if (m < 5) {
+                        if (m < maxHarm) {
                             val tk = (((m + 0.5) * f0) / binHz + 0.5).toInt()
-                            if (tk in 1 until h) {
+                            val hkNext = (((m + 1) * f0) / binHz + 0.5).toInt()
+                            if (tk in 1 until h && tk != hk && tk != hkNext) {
                                 troughSum += stftPmc[tk]
                             }
                         }
@@ -819,18 +825,35 @@ class StftDialogueAnalyzer {
                 smoothStep(0.0012, 0.009, eVoc / (eSubLow + eVoc + 1e-20)),
                 smoothStep(0.012, 0.028, rmsVoc),
             )
+            val rmsGate = smoothStep(0.0010, 0.0052, rmsVoc)
             val effSnrGate = smoothStep(
                 l2.SNR_GATE_BASE_LO - l2.SNR_GATE_SYLL_LO_SHIFT * stftSyllabicMod,
                 l2.SNR_GATE_BASE_HI - l2.SNR_GATE_SYLL_HI_SHIFT * stftSyllabicMod,
                 snrVoc,
             )
-            val vocTgt = (smoothStep(0.0010, 0.0052, rmsVoc) *
+            val strictVocTgt = rmsGate *
                 smoothStep(0.26, 0.58, stftCenterPurity) *
                 effSnrGate *
                 coherenceGuard *
                 effHarmGuard *
                 subDomGuard *
-                (0.96 + 0.14 * stftSyllabicMod)).coerceIn(0.0, 1.0)
+                (0.96 + 0.14 * stftSyllabicMod)
+            // 2-stage Cinema Evidence rescue: hard vetoes (silence, anti-phase, sub/drone, non-syllabic steady tones)
+            // x bounded weighted evidence in active 340-2800 Hz speech formants so reverbed/scored dialogue never collapses.
+            val formCoh = (formCohSum / formCohWeight).coerceIn(0.0, 1.0)
+            val formPurity = min(1.0, eFormMid / (eFormMid + 0.42 * eFormDiff + 1e-18))
+            val effFormCoh = max(stftCoherence, formCoh)
+            val effFormPurity = max(stftCenterPurity, formPurity)
+            val syllEvidence = smoothStep(0.12, 0.34, stftSyllabicMod)
+            val cinemaEvidence = rmsGate *
+                subDomGuard *
+                smoothStep(0.22, 0.52, effFormPurity) *
+                smoothStep(0.26, 0.56, effFormCoh) *
+                syllEvidence *
+                (0.42 * smoothStep(1.2, 4.8, snrVoc) +
+                    0.33 * effHarmGuard +
+                    0.25 * smoothStep(0.28, 0.65, effFormCoh))
+            val vocTgt = max(strictVocTgt, 0.92 * cinemaEvidence).coerceIn(0.0, 1.0)
             val vocAtk = if (speakerChangeScore > 0.35) 0.58 else 0.30
             stftVocGate += (if (vocTgt > stftVocGate) vocAtk else 0.055) * (vocTgt - stftVocGate)
 

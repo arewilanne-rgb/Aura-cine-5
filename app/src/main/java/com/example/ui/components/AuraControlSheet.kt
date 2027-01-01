@@ -1468,13 +1468,10 @@ private fun AuraNeural4StemMonitor(
     val typography = MaterialTheme.typography
 
     val engineBadge = when {
-        neuralBackend.contains("NNAPI", ignoreCase = true) -> stringResource(R.string.neural_4stem_badge_npu)
-        neuralBackend.contains("XNNPACK", ignoreCase = true) -> stringResource(R.string.neural_4stem_badge_xnn)
-        neuralBackend.contains("ONNX-CPU", ignoreCase = true) -> stringResource(R.string.neural_4stem_badge_onnx_cpu)
         neuralBackend.contains("Worklet", ignoreCase = true) -> stringResource(R.string.neural_4stem_badge_web)
         else -> stringResource(R.string.neural_4stem_badge_cpu)
     }
-    val isNpu = neuralBackend.contains("NNAPI", ignoreCase = true)
+    val isNpu = false
 
     Surface(
         shape = RoundedCornerShape(12.dp),

@@ -376,4 +376,78 @@ class StftDialogueAnalyzerTest {
             stftSubOnly.stftVocGate < 0.05,
         )
     }
+
+    @Test
+    fun cinemaDialogueInReverbAndMusicUnlocksWhileCelloAndAntiPhaseStayGated() {
+        val frames = (sampleRate * 2.2).toInt()
+        val stftMaleCinema = StftDialogueAnalyzer().apply { prepare(sampleRate) }
+        val stftAntiPhase = StftDialogueAnalyzer().apply { prepare(sampleRate) }
+        val stftCello = StftDialogueAnalyzer().apply { prepare(sampleRate) }
+
+        val delay1 = (sampleRate * 0.017).toInt()
+        val delay2 = (sampleRate * 0.029).toInt()
+        val histV = DoubleArray(frames)
+        var maleCinemaSum = 0.0
+        var antiPhaseMax = 0.0
+        var celloSteadySum = 0.0
+        var cnt = 0
+        val start = (sampleRate * 0.7).toInt()
+
+        for (n in 0 until frames) {
+            val t = n.toDouble() / sampleRate
+            // Realistic low male cinema dialogue (F0 = 96 Hz) with 4.2 Hz syllabic envelope + stereo reverb + music bed
+            val syll = 0.15 + 0.85 * maxOf(0.0, sin(2.0 * PI * 4.2 * t))
+            val vDry = syll * (
+                0.08 * sin(2.0 * PI * 96.0 * t) +
+                    0.07 * sin(2.0 * PI * 192.0 * t) +
+                    0.09 * sin(2.0 * PI * 480.0 * t) +
+                    0.08 * sin(2.0 * PI * 960.0 * t) +
+                    0.06 * sin(2.0 * PI * 1632.0 * t)
+                )
+            histV[n] = vDry
+            val revL = if (n >= delay1) 0.24 * histV[n - delay1] else 0.0
+            val revR = if (n >= delay2) 0.24 * histV[n - delay2] else 0.0
+            val musL = 0.045 * sin(2.0 * PI * 220.0 * t) + 0.035 * sin(2.0 * PI * 660.0 * t + 0.7)
+            val musR = 0.045 * sin(2.0 * PI * 220.0 * t + 1.4) + 0.035 * sin(2.0 * PI * 660.0 * t + 2.2)
+            stftMaleCinema.pushSample(
+                rawL = vDry + revL + musL,
+                rawR = vDry + revR + musR,
+                effPlaneSep = 1.0,
+                effAmb = 1.0,
+                voiceSetting = 0.70,
+                prevVocGateSmooth = stftMaleCinema.stftVocGate,
+                reducedCpuTier = false,
+            )
+
+            // Pure anti-phase music (L = -R)
+            val ap = 0.14 * sin(2.0 * PI * 440.0 * t) + 0.10 * sin(2.0 * PI * 880.0 * t)
+            stftAntiPhase.pushSample(ap, -ap, 1.0, 1.0, 0.70, stftAntiPhase.stftVocGate, false)
+
+            // Steady centered cello (no syllabic modulation)
+            val cel = 0.14 * sin(2.0 * PI * 130.8 * t) + 0.10 * sin(2.0 * PI * 261.6 * t) + 0.07 * sin(2.0 * PI * 392.4 * t)
+            stftCello.pushSample(cel, cel, 1.0, 1.0, 0.70, 0.0, false)
+
+            if (n >= start) {
+                maleCinemaSum += stftMaleCinema.stftVocGate
+                if (stftAntiPhase.stftVocGate > antiPhaseMax) antiPhaseMax = stftAntiPhase.stftVocGate
+                celloSteadySum += stftCello.stftSyllabicMod
+                cnt++
+            }
+        }
+
+        val avgMaleCinema = maleCinemaSum / cnt
+        val avgCelloSyll = celloSteadySum / cnt
+        assertTrue(
+            "Low male F0=96Hz cinema dialogue in reverb+music must sustain stftVocGate > 0.45 (got $avgMaleCinema)",
+            avgMaleCinema > 0.45,
+        )
+        assertTrue(
+            "Pure anti-phase music must stay strictly gated off (< 0.02, got $antiPhaseMax)",
+            antiPhaseMax < 0.02,
+        )
+        assertTrue(
+            "Steady centered cello must not trigger syllabic modulation (< 0.10, got $avgCelloSyll)",
+            avgCelloSyll < 0.10,
+        )
+    }
 }

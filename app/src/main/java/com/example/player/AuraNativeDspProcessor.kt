@@ -107,6 +107,7 @@ class AuraNativeDspProcessor(
         val neuralBassDepth: Float = 1.00f,
         val neuralVoiceRemix: Float = 1.00f,
         val systemDspCompat: Boolean = false,
+        val heritageEnabled: Boolean = true,
     ) {
         companion object {
             fun from(
@@ -268,6 +269,11 @@ class AuraNativeDspProcessor(
     private var bypassPassthroughActive = false
     private var flushFadeFrames = 240
     private var flushFadePos = 240
+    // Symmetric 8 ms fade-out -> atomic zero-crossing switch -> 8 ms fade-in on mode or speakers<->headphones switch
+    private var modeSwitchPhase = 0 // 0 = idle, 1 = fading out previous config, 2 = fading in new config
+    private var modeSwitchPos = 0
+    private var modeSwitchFrames = 384
+    private var latchedConfig: DspConfig? = null
     private var lastActiveIsNextOrCustom = false
     private var lastActiveExternal = false
     // Deterministic zero-alloc xorshift32 PRNG seed for 16-bit TPDF dithering (reset on flush/reset)
@@ -326,6 +332,10 @@ class AuraNativeDspProcessor(
 
         flushFadeFrames = (sampleRateHz * 0.005).toInt().coerceAtLeast(48)
         flushFadePos = flushFadeFrames
+        modeSwitchFrames = (sampleRateHz * 0.008).toInt().coerceAtLeast(64)
+        modeSwitchPhase = 0
+        modeSwitchPos = 0
+        latchedConfig = null
         paramsInitialized = false
         dryDelayTap = 0.0
 
@@ -376,6 +386,8 @@ class AuraNativeDspProcessor(
         carryLen = 0
         flushFadeFrames = (sampleRateHz * 0.005).toInt().coerceAtLeast(48)
         flushFadePos = 0
+        modeSwitchPhase = 0
+        modeSwitchPos = 0
         bypassPassthroughActive = false
         dryDelayTap = if (config.enabled) chain.totalLatencySamples.toDouble() else 0.0
         ditherSeed = 0x6D2B79F5
@@ -391,6 +403,9 @@ class AuraNativeDspProcessor(
         bypassPassthroughActive = false
         dryDelayTap = 0.0
         flushFadePos = flushFadeFrames
+        modeSwitchPhase = 0
+        modeSwitchPos = 0
+        latchedConfig = null
         ditherSeed = 0x6D2B79F5
     }
 
@@ -399,41 +414,16 @@ class AuraNativeDspProcessor(
         if (remaining == 0) return
 
         val blockStartNs = System.nanoTime()
-        val cfg = config
-        val modeProfile = DspTuning.L3_ModeIsolation.forMode(cfg.calMode)
-        val isNextOrCustom = modeProfile.isNextOrCustom
-        val isV66 = modeProfile.isV66
-
-        val devProfile = DeviceProfileSpec.resolve(
-            requestedProfile = cfg.deviceProfile,
-            isExternalOutput = cfg.isExternalOutput,
-            tabS8UltraCalEnabled = cfg.tabS8UltraCalEnabled,
-            isNextOrCustom = isNextOrCustom,
+        val reqCfg = config
+        val reqModeProfile = DspTuning.L3_ModeIsolation.forMode(reqCfg.calMode)
+        val reqIsNextOrCustom = reqModeProfile.isNextOrCustom
+        val reqDevProfile = DeviceProfileSpec.resolve(
+            requestedProfile = reqCfg.deviceProfile,
+            isExternalOutput = reqCfg.isExternalOutput,
+            tabS8UltraCalEnabled = reqCfg.tabS8UltraCalEnabled,
+            isNextOrCustom = reqIsNextOrCustom,
         )
-        chain.ensureFilters(
-            calMode = cfg.calMode,
-            look = cfg.look,
-            space = cfg.space,
-            voice = cfg.voice,
-            immersion = cfg.immersion,
-            heightSound = cfg.heightSound,
-            calSighDetail = cfg.calSighDetail,
-            calAmbClarity = cfg.calAmbClarity,
-            deviceProfile = devProfile,
-        )
-        chain.limiter.configureRoomEqAsymmetric(
-            leftBandsDb = cfg.roomEqBandsLeftDb ?: cfg.roomEqBandsDb,
-            rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
-            lrGainTrimDb = cfg.roomLrGainTrimDb,
-            lrDelayMicros = cfg.roomLrDelayMicros,
-        )
-        chain.spatial.configureRoomXtcRegularization(
-            roomEqEnabled = isNextOrCustom && cfg.roomEqEnabled && !cfg.isExternalOutput,
-            leftBandsDb = cfg.roomEqBandsLeftDb ?: cfg.roomEqBandsDb,
-            rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
-        )
-        chain.limiter.configureRoomPhaseFir(cfg.roomPhaseFirLeft, cfg.roomPhaseFirRight)
-        chain.limiter.configureSurfaceMode(cfg.surfaceMode)
+        val reqIsExternalEffective = reqDevProfile.isHeadphones
 
         val inBytesPerSample = when (encoding) {
             C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_32BIT -> 4
@@ -446,7 +436,7 @@ class AuraNativeDspProcessor(
         val frameSize = inBytesPerSample * inCh
 
         // Fast bit-identical passthrough for 1ch/2ch when disabled and no partial carry is pending
-        if (!cfg.enabled && inCh == outCh && encoding == outEncoding && carryLen == 0) {
+        if (!reqCfg.enabled && inCh == outCh && encoding == outEncoding && carryLen == 0) {
             if (!paramsInitialized) {
                 wetSmooth = 0.0
                 dryDelayTap = 0.0
@@ -466,7 +456,7 @@ class AuraNativeDspProcessor(
                 outBuf.flip()
                 return
             }
-        } else if (cfg.enabled && bypassPassthroughActive) {
+        } else if (reqCfg.enabled && bypassPassthroughActive) {
             bypassPassthroughActive = false
             chain.reset()
             wetSmooth = 0.0
@@ -486,7 +476,57 @@ class AuraNativeDspProcessor(
             return
         }
 
-        val isExternalEffective = devProfile.isHeadphones
+        var framesRemaining = frameCount
+        while (framesRemaining > 0) {
+            if (modeSwitchPhase == 0 && paramsInitialized && reqCfg.enabled &&
+                (reqIsNextOrCustom != lastActiveIsNextOrCustom || reqIsExternalEffective != lastActiveExternal)
+            ) {
+                // Begin click-free 8 ms fade-out holding previous mode/output latched before switching at zero crossing
+                modeSwitchPhase = 1
+                modeSwitchPos = 0
+            }
+            val cfg = if (modeSwitchPhase == 1) (latchedConfig ?: reqCfg) else reqCfg
+            val chunkFrames = if (modeSwitchPhase == 1) {
+                min(framesRemaining, (modeSwitchFrames - modeSwitchPos).coerceAtLeast(1))
+            } else {
+                framesRemaining
+            }
+
+            val modeProfile = DspTuning.L3_ModeIsolation.forMode(cfg.calMode)
+            val isNextOrCustom = modeProfile.isNextOrCustom
+            val isV66 = modeProfile.isV66
+            val devProfile = DeviceProfileSpec.resolve(
+                requestedProfile = cfg.deviceProfile,
+                isExternalOutput = cfg.isExternalOutput,
+                tabS8UltraCalEnabled = cfg.tabS8UltraCalEnabled,
+                isNextOrCustom = isNextOrCustom,
+            )
+            chain.ensureFilters(
+                calMode = cfg.calMode,
+                look = cfg.look,
+                space = cfg.space,
+                voice = cfg.voice,
+                immersion = cfg.immersion,
+                heightSound = cfg.heightSound,
+                calSighDetail = cfg.calSighDetail,
+                calAmbClarity = cfg.calAmbClarity,
+                deviceProfile = devProfile,
+            )
+            chain.limiter.configureRoomEqAsymmetric(
+                leftBandsDb = cfg.roomEqBandsLeftDb ?: cfg.roomEqBandsDb,
+                rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
+                lrGainTrimDb = cfg.roomLrGainTrimDb,
+                lrDelayMicros = cfg.roomLrDelayMicros,
+            )
+            chain.spatial.configureRoomXtcRegularization(
+                roomEqEnabled = isNextOrCustom && cfg.roomEqEnabled && !cfg.isExternalOutput,
+                leftBandsDb = cfg.roomEqBandsLeftDb ?: cfg.roomEqBandsDb,
+                rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
+            )
+            chain.limiter.configureRoomPhaseFir(cfg.roomPhaseFirLeft, cfg.roomPhaseFirRight)
+            chain.limiter.configureSurfaceMode(cfg.surfaceMode)
+
+            val isExternalEffective = devProfile.isHeadphones
         val applyDeviceEq = isNextOrCustom && devProfile.applySpeakerEq && !isExternalEffective
         val deviceEqMixTarget = if (applyDeviceEq) {
             if (cfg.isLandscape) 1.0 else devProfile.portraitEqScale
@@ -549,11 +589,16 @@ class AuraNativeDspProcessor(
             }
             AuraSpaceMode.STEREO -> 1.00
         }
-        val widthGain = (1.0 + (spaceWidthMul - 1.0) * (0.45 + 0.55 * cfg.immersion.toDouble()) *
-            (if (modeProfile.widthV66Override > 0.0) modeProfile.widthV66Override else 0.90 + 0.20 * effPlaneSep) * tuneGainFactor) * lk.widthMul
         val systemDspCompatEffective = cfg.systemDspCompat && isNextOrCustom && !isExternalEffective
         val sysCompatAmbMul = if (systemDspCompatEffective) 0.55 else 1.0
         val sysCompatXtcMul = if (systemDspCompatEffective) 0.35 else 1.0
+        val rawWidthGain = (1.0 + (spaceWidthMul - 1.0) * (0.45 + 0.55 * cfg.immersion.toDouble()) *
+            (if (modeProfile.widthV66Override > 0.0) modeProfile.widthV66Override else 0.90 + 0.20 * effPlaneSep) * tuneGainFactor) * lk.widthMul
+        val widthGain = if (systemDspCompatEffective && rawWidthGain > 1.0) {
+            1.0 + (rawWidthGain - 1.0) * 0.50
+        } else {
+            rawWidthGain
+        }
 
         val roomMix = if (cfg.space == AuraSpaceMode.STEREO) {
             lk.stereoRoomFloor
@@ -570,7 +615,7 @@ class AuraNativeDspProcessor(
         }
         val domeMix = if (isNextOrCustom && cfg.heightSound && cfg.space != AuraSpaceMode.STEREO) {
             (0.14 + 0.24 * cfg.immersion.toDouble()) *
-                (if (cfg.space == AuraSpaceMode.AURA) 0.96 else 1.0) * tuneGainFactor
+                (if (cfg.space == AuraSpaceMode.AURA) 0.96 else 1.0) * tuneGainFactor * sysCompatAmbMul
         } else {
             0.0
         }
@@ -776,15 +821,10 @@ class AuraNativeDspProcessor(
             dryDelayTap = if (cfg.enabled) targetDryDelay else 0.0
             lastActiveIsNextOrCustom = isNextOrCustom
             lastActiveExternal = isExternalEffective
+            latchedConfig = cfg
             paramsInitialized = true
-        } else if (cfg.enabled &&
-            (isNextOrCustom != lastActiveIsNextOrCustom || isExternalEffective != lastActiveExternal)
-        ) {
-            // Smooth 5 ms fade masks the 72-sample lookahead delta or speakers<->headphones switch without clicks
-            flushFadePos = 0
-            dryDelayTap = targetDryDelay
-            lastActiveIsNextOrCustom = isNextOrCustom
-            lastActiveExternal = isExternalEffective
+        } else if (modeSwitchPhase == 0) {
+            latchedConfig = cfg
         }
 
         val inEnc = encoding
@@ -792,7 +832,7 @@ class AuraNativeDspProcessor(
         val isStereoOut = outCh == 2
         val reducedCpuTier = cpuGuard.qualityTier >= 1
 
-        for (i in 0 until frameCount) {
+        for (i in 0 until chunkFrames) {
             widthGainSm += paramAlpha * (widthGain - widthGainSm)
             roomMixSm += paramAlpha * (roomMix - roomMixSm)
             rearMixSm += paramAlpha * (rearMix - rearMixSm)
@@ -982,6 +1022,7 @@ class AuraNativeDspProcessor(
                 effAmb = effAmb,
                 voiceSetting = cfg.voice.toDouble(),
                 reducedCpuTier = reducedCpuTier,
+                heritageEnabled = cfg.heritageEnabled,
             )
 
             // Strict Latency-Aligned A/B Reference (zero non-linearities, exact vfN + lookahead alignment)
@@ -1016,6 +1057,21 @@ class AuraNativeDspProcessor(
                 finL = rawL.toFloat()
                 finR = rawR.toFloat()
             }
+            if (modeSwitchPhase == 1) {
+                val fadeOut = (1.0 - modeSwitchPos.toDouble() / modeSwitchFrames.toDouble()).coerceIn(0.0, 1.0).toFloat()
+                finL *= fadeOut
+                finR *= fadeOut
+                modeSwitchPos++
+            } else if (modeSwitchPhase == 2) {
+                val fadeIn = (modeSwitchPos.toDouble() / modeSwitchFrames.toDouble()).coerceIn(0.0, 1.0).toFloat()
+                finL *= fadeIn
+                finR *= fadeIn
+                modeSwitchPos++
+                if (modeSwitchPos >= modeSwitchFrames) {
+                    modeSwitchPhase = 0
+                    modeSwitchPos = 0
+                }
+            }
             if (flushFadePos < flushFadeFrames) {
                 val fade = (flushFadePos.toDouble() / flushFadeFrames.toDouble()).toFloat()
                 finL *= fade
@@ -1041,6 +1097,20 @@ class AuraNativeDspProcessor(
             }
         }
 
+            if (modeSwitchPhase == 1 && modeSwitchPos >= modeSwitchFrames) {
+                // Exact zero crossing reached -> switch mode/output atomically and begin 8 ms fade-in
+                chain.reset()
+                chain.invalidateFilterCache()
+                dryDelayTap = if (reqIsNextOrCustom) chain.limiter.lookaheadSamples.toDouble() else 0.0
+                lastActiveIsNextOrCustom = reqIsNextOrCustom
+                lastActiveExternal = reqIsExternalEffective
+                latchedConfig = reqCfg
+                modeSwitchPhase = 2
+                modeSwitchPos = 0
+            }
+            framesRemaining -= chunkFrames
+        }
+
         if (inputBuffer.hasRemaining()) {
             val rem = inputBuffer.remaining()
             inputBuffer.get(carryBytes, 0, rem)
@@ -1049,6 +1119,7 @@ class AuraNativeDspProcessor(
         outBuf.flip()
 
         // Measure per-block CPU load against real-time audio budget
+        val f = chain.frame
         val elapsedNs = System.nanoTime() - blockStartNs
         cpuGuard.onBlockCompleted(elapsedNs, frameCount, sampleRateHz)
         lastCpuLoadPct = (cpuGuard.cpuLoadRatio * 100.0).toFloat()
@@ -1057,7 +1128,7 @@ class AuraNativeDspProcessor(
         lastHarmonicity = f.stftHarmonicity.toFloat()
         lastSpeakerChangeScore = f.stftSpeakerChange.toFloat()
         lastSyllabicMod = f.stftSyllabicMod.toFloat()
-        lastXtcUs = (xtcTauS * 1e6).toFloat()
+        lastXtcUs = (f.xtcTauS * 1e6).toFloat()
         lastStemVoice = f.stemVoice.toFloat()
         lastStemSfx = f.stemSfx.toFloat()
         lastStemMusic = f.stemMusic.toFloat()
@@ -1206,6 +1277,7 @@ class AuraNativeDspProcessor(
                 effAmb = effAmb,
                 voiceSetting = cfg.voice.toDouble(),
                 reducedCpuTier = reducedCpuTier,
+                heritageEnabled = cfg.heritageEnabled,
             )
             val finL = (f.outL.toDouble() * wetSmooth).toFloat()
             val finR = (f.outR.toDouble() * wetSmooth).toFloat()

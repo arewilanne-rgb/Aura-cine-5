@@ -7,7 +7,8 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
-import com.example.player.dsp.StereoBiquad
+import com.example.player.dsp.HrirBank
+import com.example.player.dsp.Spatial
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,9 +17,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.tanh
@@ -189,24 +189,23 @@ class CalibrationAudioEngine(
         val blockFrames = 512
         val pcm = FloatArray(blockFrames * 2)
 
-        // XTC dipole delay line matching AuraNativeDspProcessor Spatial stage
-        val xtcBuf = FloatArray(64)
-        var xtcW = 0
-        var xtcLp = 0.0
+        // Real 64-tap Wiener-Hopf Stereo-Dipole XTC (Spatial) with click-free 20 ms dual-FIR crossfade
+        val spatial = Spatial().apply { prepare(fs) }
+        val sdK = spatial.sdTapCount().coerceIn(32, 64)
+        val sdRing = DoubleArray(64)
+        var sdW = 0
+        var lastD = -1.0
+        var lastSpkHalf = -1.0
+        val tapL = DoubleArray(sdK)
+        val tapR = DoubleArray(sdK)
+        val prevTapL = DoubleArray(sdK)
+        val prevTapR = DoubleArray(sdK)
+        val xfadeLen = (fs * 0.020).toInt().coerceAtLeast(1)
+        var xfadePos = xfadeLen
 
-        // Headphone HRTF 3-profile delay & concha/pinna filters matching Spatial & Limiter stages
-        val xfBufL = FloatArray(64)
-        val xfBufR = FloatArray(64)
-        var xfW = 0
-        var xfLpL = 0.0; var xfLpR = 0.0
-        var xfMidLpL = 0.0; var xfMidLpR = 0.0
-        val xfLpA = 1.0 - exp(-2.0 * PI * 720.0 / fs)
-        val xfMidLpA = 1.0 - exp(-2.0 * PI * 1850.0 / fs)
-        val xfTap0 = (0.00024 * fs).toInt().coerceIn(1, 60)
-        val xfTap1 = (0.00031 * fs).toInt().coerceIn(1, 60)
-        val xfTap2 = (0.000205 * fs).toInt().coerceIn(1, 60)
-        val concha = StereoBiquad().apply { setPeaking(fs, 2750.0, 1.35, 2.2) }
-        val pinna = StereoBiquad().apply { setPeaking(fs, 7600.0, 2.60, -2.0) }
+        // Real 64-tap KEMAR/SADIE-inspired Binaural HRIR bank (identical to headphone movie playback)
+        val hrir = HrirBank().apply { prepare(fs) }
+        var lastMode = activeMode
 
         var sampleIndex = 0L
         var masterFade = 0.0
@@ -214,36 +213,37 @@ class CalibrationAudioEngine(
 
         while (scope.isActive && !stopRequested && sampleIndex < maxSamples) {
             val mode = activeMode
+            if (mode != lastMode) {
+                sdRing.fill(0.0)
+                hrir.reset()
+                lastMode = mode
+            }
             val dCl = distMeters.toDouble().coerceIn(0.30, 1.10)
             val spkHalf = spkHalfMeters.toDouble().coerceIn(0.065, 0.22)
-            val rNear = hypot(kotlin.math.abs(spkHalf - 0.0875), dCl)
-            val rFar = hypot(spkHalf + 0.0875, dCl)
-            val xtcTauS = ((rFar - rNear) / 343.0).coerceIn(0.000045, 0.00042)
-            val xtcTapF = (xtcTauS * fs).coerceIn(1.0, 60.0)
-            val xtcFc = 2400.0 + 950.0 * ((0.85 - dCl) / 0.50).coerceIn(0.0, 1.0)
-            val xtcLpA = 1.0 - exp(-2.0 * PI * xtcFc / fs)
+            if (mode == Mode.XTC_SPEAKERS && (abs(dCl - lastD) > 0.004 || abs(spkHalf - lastSpkHalf) > 0.002)) {
+                val hadPrev = lastD > 0.0
+                if (hadPrev) {
+                    System.arraycopy(tapL, 0, prevTapL, 0, sdK)
+                    System.arraycopy(tapR, 0, prevTapR, 0, sdK)
+                }
+                spatial.rebuildXtcStereoDipole(
+                    d = dCl,
+                    hx = 0.0,
+                    spkHalf = spkHalf,
+                    calOffS = 0.0,
+                    isLand = spkHalf >= 0.11,
+                    s8uCal = true,
+                )
+                for (k in 0 until sdK) {
+                    tapL[k] = spatial.sdTapL(k)
+                    tapR[k] = spatial.sdTapR(k)
+                }
+                xfadePos = if (hadPrev) 0 else xfadeLen
+                lastD = dCl
+                lastSpkHalf = spkHalf
+            }
 
             val prof = hrtfProfile.coerceIn(0, 2)
-            val hrtfTap = when (prof) {
-                1 -> xfTap1
-                2 -> xfTap2
-                else -> xfTap0
-            }
-            val hrtfIldMid = when (prof) {
-                1 -> 0.35
-                2 -> 0.42
-                else -> 0.26
-            }
-            val hrtfXfGain = when (prof) {
-                1 -> 0.17 * 1.30
-                2 -> 0.17 * 1.46
-                else -> 0.17 * 1.12
-            }
-            val hrtfConchaMix = when (prof) {
-                2 -> 0.22
-                1 -> 0.17
-                else -> 0.14
-            }
 
             for (i in 0 until blockFrames) {
                 val t = sampleIndex.toDouble() / fs
@@ -293,40 +293,51 @@ class CalibrationAudioEngine(
                     }
                 }
 
-                var outL = srcL
-                var outR = srcR
-
+                val outL: Double
+                val outR: Double
                 if (mode == Mode.XTC_SPEAKERS) {
                     val mid = 0.5 * (srcL + srcR)
                     val side = 0.5 * (srcL - srcR)
-                    val tapI = xtcTapF.toInt()
-                    val tapFr = xtcTapF - tapI
-                    val dXtc = xtcBuf[(xtcW - tapI) and 63] * (1.0 - tapFr) +
-                        xtcBuf[(xtcW - tapI - 1) and 63] * tapFr
-                    xtcLp += xtcLpA * (dXtc - xtcLp)
-                    val satFb = 0.54 * tanh((0.52 * xtcLp) / 0.54)
-                    xtcBuf[xtcW] = (side + satFb).toFloat()
-                    xtcW = (xtcW + 1) and 63
-                    outL = mid + side + satFb
-                    outR = mid - side - satFb
+                    sdRing[sdW] = side
+                    var convL = 0.0
+                    var convR = 0.0
+                    if (xfadePos < xfadeLen) {
+                        val wNew = xfadePos.toDouble() / xfadeLen.toDouble()
+                        val wOld = 1.0 - wNew
+                        var cOldL = 0.0
+                        var cOldR = 0.0
+                        var rIdx = sdW
+                        for (k in 0 until sdK) {
+                            val s = sdRing[rIdx]
+                            convL += tapL[k] * s
+                            convR += tapR[k] * s
+                            cOldL += prevTapL[k] * s
+                            cOldR += prevTapR[k] * s
+                            rIdx = (rIdx - 1) and 63
+                        }
+                        convL = wOld * cOldL + wNew * convL
+                        convR = wOld * cOldR + wNew * convR
+                        xfadePos++
+                    } else {
+                        var rIdx = sdW
+                        for (k in 0 until sdK) {
+                            val s = sdRing[rIdx]
+                            convL += tapL[k] * s
+                            convR += tapR[k] * s
+                            rIdx = (rIdx - 1) and 63
+                        }
+                    }
+                    sdW = (sdW + 1) and 63
+                    val rawXtcL = 0.82 * convL
+                    val rawXtcR = -0.82 * convR
+                    val pk = max(abs(rawXtcL), abs(rawXtcR))
+                    val satScale = if (pk > 1e-12) (0.62 * tanh(pk / 0.62)) / pk else 1.0
+                    outL = mid + side + rawXtcL * satScale
+                    outR = mid - side + rawXtcR * satScale
                 } else {
-                    xfBufL[xfW] = srcL.toFloat()
-                    xfBufR[xfW] = srcR.toFloat()
-                    val xfdL = xfBufL[(xfW - hrtfTap) and 63].toDouble()
-                    val xfdR = xfBufR[(xfW - hrtfTap) and 63].toDouble()
-                    xfLpL += xfLpA * (xfdL - xfLpL)
-                    xfLpR += xfLpA * (xfdR - xfLpR)
-                    xfMidLpL += xfMidLpA * (xfdL - xfMidLpL)
-                    xfMidLpR += xfMidLpA * (xfdR - xfMidLpR)
-                    val cL = concha.processL(xfdL)
-                    val cR = concha.processR(xfdR)
-                    val addL = hrtfXfGain * ((xfLpR - xfLpL) + hrtfIldMid * (xfMidLpR - xfMidLpL)) +
-                        hrtfConchaMix * (cL - 0.35 * cR)
-                    val addR = hrtfXfGain * ((xfLpL - xfLpR) + hrtfIldMid * (xfMidLpL - xfMidLpR)) +
-                        hrtfConchaMix * (cR - 0.35 * cL)
-                    xfW = (xfW + 1) and 63
-                    outL = pinna.processL(srcL + addL)
-                    outR = pinna.processR(srcR + addR)
+                    hrir.process(srcL, srcR, prof)
+                    outL = srcL + hrir.outDeltaL
+                    outR = srcR + hrir.outDeltaR
                 }
 
                 pcm[i * 2] = (outL * masterFade).toFloat().coerceIn(-0.95f, 0.95f)

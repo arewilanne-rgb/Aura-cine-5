@@ -1187,7 +1187,7 @@ eDiffObj+=pmRes*af;
 const pmc=cr*cr+ci*ci;
 const pmcDet=isNextOrCustHop?(wVocOff*wVocOff*(mr*mr+mi*mi)):pmc;
 const pmS=aFlM*PMC[k]+bFlM*pmcDet+1e-24;PMC[k]=pmS;
-const voiceHold=(this.dlgConf>.22||this.pConf>.25)&&(isNextOrCustHop?wVocOff>.35:wC>.45)&&wVoc[k]>0;
+const voiceHold=(this.dlgConf>.22||this.pConf>.25||(isNextOrCustHop&&this.syllMod>.14&&this.centerLock>.38))&&(isNextOrCustHop?wVocOff>.35:wC>.45)&&wVoc[k]>0;
 const fl=voiceHold?flC[k]:flC[k]*flRise;flC[k]=fl<pmS*.46?fl:pmS*.46;
 let bg=bgC[k];if(bg<=1e-18)bg=pmS;else if(pmS<.25*bg)bg+=bgF*(pmS-bg);else if(pmS>2.2*bg)bg+=(spkChg>.25?bgM:bgS)*(pmS-bg);else bg+=bgM*(pmS-bg);bgC[k]=bg;
 const pmr=.5*(rlr*rlr+rli*rli+rrr*rrr+rri*rri),prS=aFlM*PMR[k]+bFlM*pmr+1e-24;PMR[k]=prS;
@@ -1397,8 +1397,13 @@ const explFlexGuard=(isNextOrCust||this.heritage)?(1-.94*explDrive*this.ss(.36,.
 const nsSpeechHybrid=((isNext||this.heritage)&&!this.neuralBypass)?(this.ss(.26,.64,this.stemVoice)*sigFloorGate*this.ss(.36,.72,this.centerLock)*this.ss(.042,.15,Math.max(syllOscNext,.85*this.pConf*this.syllMod,.75*this.syllMod))*this.ss(.28,.62,mPurityRaw)*this.ss(.0003,.0012,rmsFormant)*Math.max(this.ss(.14,.38,this.pConf),this.ss(6.2,10.5,vocPeakRatio))*(1-this.ss(.38,.72,this.stemSfx)*(1-.85*explSpeechGrace))*musFlexGuard*explFlexGuard):0;
 // [LOOP 2] Détection réaliste de voix parlée sur mix cinéma/musique (strictement isolée sur Aura Next / Sur-Mesure, immunisée musique/sub/impacts)
 const dlgCenterEff=(isNext&&!this.heritage)?Math.max(this.centerLock,.50*this.ss(.32,.62,vocBinPurity)):this.centerLock;
-const realMixDlgNext=isNext?((isNext&&!this.heritage)?(dlgCenterEff*vGate*formantGateNext*impRejNext*this.ss(.28,.60,vocBinPurity)*this.ss(.16,.48,priorConf)*this.ss(1.1,4.6,snrVoc)*this.ss(.032,.12,Math.max(syllOscNext,.85*this.pConf*this.syllMod))*(1-.88*this.singScore)*tuneRejNext):(this.centerLock*vGate*formantGateNext*impRejNext*this.ss(.34,.72,vocBinPurity)*this.ss(.20,.58,priorConf)*this.ss(1.5,5.8,snrVoc)*this.ss(.042,.15,Math.max(syllOscNext,.85*this.pConf*this.syllMod))*(1-.88*this.singScore)*tuneRejNext)):0;
 const herFormantGuard=this.heritage?this.ss(.0009,.0068,eFormant/(eVoc+1e-18)):1;
+const cinemaDlgActive=isNext||(this.heritage&&isNextOrCust);
+const cinemaFormantVeto=isNext?formantGateNext:(herFormantGuard*explPureRejHer*this.ss(.00035,.0014,rmsFormant));
+const cinemaImpVeto=isNext?impRejNext:1;
+const cinemaTuneVeto=isNext?tuneRejNext:((1-.86*this.tuneSing*(1-Math.max(this.ss(.14,.30,syllOsc),.65*this.ss(.16,.34,fSyllOsc))))*(1-.78*this.ptTPen*(1-.45*this.pConf)*(1-this.ss(.14,.30,syllOsc)))*(1-.82*this.ss(.35,.68,this.nsMusicPure)));
+const cinemaEvScore=.32*this.ss(.26,.62,vocBinPurity)+.28*this.ss(.14,.46,priorConf)+.24*this.ss(1.1,4.6,snrVoc)+.16*Math.max(this.pConf,this.ss(5.2,9.5,vocPeakRatio));
+const realMixDlgNext=cinemaDlgActive?(this.ss(.20,.52,dlgCenterEff)*this.ss(.24,.56,vocBinPurity)*vGate*cinemaFormantVeto*cinemaImpVeto*this.ss(.040,.14,Math.max(syllOscNext,.85*this.pConf*this.syllMod))*(1-.88*this.singScore)*cinemaTuneVeto*cinemaEvScore):0;
 const nsNonVoc=(isNextOrCust&&!this.neuralBypass)?(this.ss(.58,.82,this.stemMusic+.75*this.stemSfx)*(1-this.ss(.08,.30,this.stemVoice))*(1-.75*this.ss(.65,.85,mPurityRaw)*this.ss(.06,.16,syllOscNext)*this.ss(.65,.85,this.centerLock)*this.ss(.003,.015,eFormant/(eVoc+1e-18))*(1-this.singScore))):0;
 const nsSubDom=nsNonVoc>0?(isNext?(this.ss(.09,.18,this.bS)*this.ss(2.2,4.2,this.subFundEnv/(this.hfEnvS+.004))):(this.heritage?(this.ss(.10,.20,this.bS)*this.ss(4.8,9.5,this.bS/(this.hfEnvS+.004))):0)):0;
 const nsNonVocHold=nsNonVoc*(1-this.ss(.18,.42,this.pConf))*nsSubDom;

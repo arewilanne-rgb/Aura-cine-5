@@ -213,6 +213,23 @@ if (Math.abs(proc.aLimFinFast - expectedFastAlpha) > 1e-9) {
   failures.push(`L7.aLimFinFast: worklet=${proc.aLimFinFast} != expected=${expectedFastAlpha}`);
 }
 
+// Neural architecture & dual-engine lookahead parity (AuraStemNet-v4 24 ERB bands)
+const weightsPath = path.join(ROOT, "app/src/main/java/com/example/player/dsp/AuraStemNetWeights.kt");
+const weightsSrc = fs.readFileSync(weightsPath, "utf8");
+const ktBands = kotlinVal(weightsSrc, "BANDS");
+const ktHidDim = kotlinVal(weightsSrc, "HID_DIM");
+const jsBands = proc.nsBandE ? proc.nsBandE.length : -1;
+if (J.L10_neural4Stem.bands !== 24 || ktBands !== 24 || jsBands !== 24) {
+  failures.push(`L10.bands mismatch: JS=${jsBands}, JSON=${J.L10_neural4Stem.bands}, Kotlin=${ktBands}`);
+}
+if (J.L10_neural4Stem.hiddenDim !== ktHidDim) {
+  failures.push(`L10.hiddenDim mismatch: JSON=${J.L10_neural4Stem.hiddenDim}, Kotlin=${ktHidDim}`);
+}
+if (Math.abs(J.L7_headroomAndFatigue.lookaheadMsWeb - 2.0) > EPS ||
+    Math.abs(J.L7_headroomAndFatigue.lookaheadMsNative - 1.5) > EPS) {
+  failures.push(`L7.lookaheadMsWeb/Native mismatch: web=${J.L7_headroomAndFatigue.lookaheadMsWeb}, native=${J.L7_headroomAndFatigue.lookaheadMsNative}`);
+}
+
 if (failures.length > 0) {
   console.error(`=== DSP 3-WAY PARITY CHECK FAILED (${failures.length} drift(s)) ===`);
   for (const f of failures) console.error(`  [FAIL] ${f}`);
@@ -222,5 +239,6 @@ if (failures.length > 0) {
 console.log(
   `=== Aura Ciné 3-Way DSP Parity Check PASSED ===\n` +
   `  Verified ${STRICT_CHECKS.length} strict JS <-> JSON <-> Kotlin constants across L1..L10,\n` +
+  `  AuraStemNet-v4 architecture (${jsBands} ERB bands, H=${ktHidDim}), dual lookahead (2.0 ms Web / 1.5 ms Native),\n` +
   `  2 documented hardware-bus margins (truePeakCeilLin, cleanBassFundGain), and 2 runtime invariants (fdnPreTap, aLimFinFast).`
 );

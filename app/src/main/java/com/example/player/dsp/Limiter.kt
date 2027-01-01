@@ -70,6 +70,11 @@ class Limiter : DspStage {
     private val roomPhaseBufR = DoubleArray(64)
     private var roomPhaseW = 0
     private var roomPhaseAsym = false
+    private var lastRoomPhaseLeftRef: List<Float>? = null
+    private var lastRoomPhaseRightRef: List<Float>? = null
+    private val cachedRawRoomPhaseL = FloatArray(64)
+    private val cachedRawRoomPhaseR = FloatArray(64)
+    private var roomPhaseCachedValid = false
     var hasRoomPhaseFir: Boolean = false
         private set
 
@@ -497,7 +502,13 @@ class Limiter : DspStage {
 
     /** Configures the 64-tap mixed-phase excess-phase inverse FIR (empty = exact 0.00e+0 bypass). */
     fun configureRoomPhaseFir(leftTaps: List<Float>, rightTaps: List<Float>) {
+        if (leftTaps === lastRoomPhaseLeftRef && rightTaps === lastRoomPhaseRightRef) {
+            return
+        }
         if (leftTaps.size != 64) {
+            lastRoomPhaseLeftRef = leftTaps
+            lastRoomPhaseRightRef = rightTaps
+            roomPhaseCachedValid = false
             if (hasRoomPhaseFir) {
                 hasRoomPhaseFir = false
                 roomPhaseAsym = false
@@ -508,6 +519,20 @@ class Limiter : DspStage {
             return
         }
         val useR = if (rightTaps.size == 64) rightTaps else leftTaps
+        if (roomPhaseCachedValid && hasRoomPhaseFir) {
+            var same = true
+            for (i in 0 until 64) {
+                if (leftTaps[i] != cachedRawRoomPhaseL[i] || useR[i] != cachedRawRoomPhaseR[i]) {
+                    same = false
+                    break
+                }
+            }
+            if (same) {
+                lastRoomPhaseLeftRef = leftTaps
+                lastRoomPhaseRightRef = rightTaps
+                return
+            }
+        }
         var eL = 0.0
         var eR = 0.0
         for (i in 0 until 64) {
@@ -515,6 +540,9 @@ class Limiter : DspStage {
             val r = useR[i].toDouble()
             if (!l.isFinite() || !r.isFinite() || abs(l) > 2.0 || abs(r) > 2.0) {
                 hasRoomPhaseFir = false
+                roomPhaseCachedValid = false
+                lastRoomPhaseLeftRef = leftTaps
+                lastRoomPhaseRightRef = rightTaps
                 return
             }
             eL += l * l
@@ -522,20 +550,30 @@ class Limiter : DspStage {
         }
         if (eL < 0.25 || eL > 4.0 || eR < 0.25 || eR > 4.0) {
             hasRoomPhaseFir = false
+            roomPhaseCachedValid = false
+            lastRoomPhaseLeftRef = leftTaps
+            lastRoomPhaseRightRef = rightTaps
             return
         }
         val invL = 1.0 / sqrt(eL)
         val invR = 1.0 / sqrt(eR)
         var asym = false
         for (i in 0 until 64) {
-            val vL = leftTaps[i].toDouble() * invL
-            val vR = useR[i].toDouble() * invR
+            val rawL = leftTaps[i]
+            val rawR = useR[i]
+            cachedRawRoomPhaseL[i] = rawL
+            cachedRawRoomPhaseR[i] = rawR
+            val vL = rawL.toDouble() * invL
+            val vR = rawR.toDouble() * invR
             roomPhaseFirL[i] = vL
             roomPhaseFirR[i] = vR
             if (abs(vL - vR) > 1e-4) asym = true
         }
         roomPhaseAsym = asym
         hasRoomPhaseFir = true
+        roomPhaseCachedValid = true
+        lastRoomPhaseLeftRef = leftTaps
+        lastRoomPhaseRightRef = rightTaps
     }
 
     /** Configures physical placement boundary EQ (NEUTRAL = exact 0.00e+0 bypass). */

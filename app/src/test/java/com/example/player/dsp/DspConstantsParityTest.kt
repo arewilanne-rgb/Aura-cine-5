@@ -196,6 +196,11 @@ class DspConstantsParityTest {
         assertEquals(jsonDouble(sL7, "climaxHeadroomBonus"), l7.CLIMAX_HEADROOM_BONUS, eps)
         // Intentional 0.001 lin margin between Kotlin (0.8750, -1.160 dBTP) and WebView (0.8740, -1.170 dBTP)
         assertTrue(kotlin.math.abs(jsonDouble(sL7, "truePeakCeilLin") - l7.TRUE_PEAK_CEIL_LIN) <= 0.0015)
+        // Explicit dual-engine lookahead parity (WebView 2.0 ms vs Native Kotlin 1.5 ms = 72 samples @ 48 kHz)
+        assertEquals(2.0, jsonDouble(sL7, "lookaheadMsWeb"), eps)
+        assertEquals(1.5, jsonDouble(sL7, "lookaheadMsNative"), eps)
+        val nativeLim = Limiter().apply { prepare(48000.0) }
+        assertEquals((48000.0 * jsonDouble(sL7, "lookaheadMsNative") * 0.001).toInt(), nativeLim.lookaheadSamples)
 
         // L8 & L9: Stream Adapt & Pure Music
         val sL8 = extractSection(json, "L8_streamAdapt")
@@ -229,9 +234,12 @@ class DspConstantsParityTest {
         assertEquals(jsonDouble(sL9, "harmExciterEase"), l9.HARM_EXCITER_EASE, eps)
         assertEquals(jsonDouble(sL9, "xtcHiEase"), l9.XTC_HI_EASE, eps)
 
-        // L10: Neural 4-Stem v2
+        // L10: Neural 4-Stem v2 (AuraStemNet-v4 24 ERB bands)
         val sL10 = extractSection(json, "L10_neural4Stem")
         val l10 = DspTuning.L10_Neural4Stem
+        assertEquals(AuraStemNetWeights.BANDS.toDouble(), jsonDouble(sL10, "bands"), eps)
+        assertEquals(AuraStemNetWeights.STEMS.toDouble(), jsonDouble(sL10, "stems"), eps)
+        assertEquals(AuraStemNetWeights.HID_DIM.toDouble(), jsonDouble(sL10, "hiddenDim"), eps)
         assertEquals(jsonDouble(sL10, "simultBlend"), l10.SIMULT_BLEND, eps)
         assertEquals(jsonDouble(sL10, "voiceBattleProtectBoost"), l10.VOICE_BATTLE_PROTECT_BOOST, eps)
         assertEquals(jsonDouble(sL10, "voiceMicroErBoost"), l10.VOICE_MICRO_ER_BOOST, eps)

@@ -5,6 +5,7 @@ import com.example.data.AuraSpaceMode
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sqrt
 
 /**
  * Side & Ambience Plane stage:
@@ -22,8 +23,12 @@ class SidePlane : DspStage {
     private val sideDevBoxCut = MonoBiquad()
     private val sideDevGlareCut = MonoBiquad()
     private val sideMudBand = MonoBiquad()
-    private val sideVoiceBandHp = MonoBiquad()
-    private val sideVoiceBandLp = MonoBiquad()
+    // Exact zero-overshoot complementary 2nd-order vocal-band cradle (480 Hz–2.8 kHz):
+    // Re[H_bp(jw)] == |H_bp(jw)|^2 everywhere => 0.000 dB flat sum, 0.000 deg M/S phase shift when unducked,
+    // and strictly <= 0.000 dB (zero resonant bump) under any ducking depth g in [0, 1].
+    private val sideVoiceCradleBp = MonoBiquad()
+    private val sideAirHp = MonoBiquad()
+    private val sideTrHp = MonoBiquad()
     private val sideLowMidCleanBand = MonoBiquad()
     private val sideSilkAirShelf = MonoBiquad()
     private val neuralAntiMudBand = MonoBiquad()
@@ -78,9 +83,15 @@ class SidePlane : DspStage {
         sideSubHp.setHighPass(sampleRateHz, l5.SIDE_SUB_HP_HZ, 0.7071)
         sideDolbyEnvBand.setBandPass(sampleRateHz, l5.SIDE_DOLBY_ENV_HZ, 0.75)
         sideMudBand.setBandPass(sampleRateHz, l5.SIDE_MUD_HZ, 0.90)
-        // Surgical 480 Hz–2.8 kHz vocal-masking cradle split into 3 exact phase-free 1-pole Bark sub-bands
-        sideVoiceBandHp.setHighPass(sampleRateHz, l5.SIDE_VOICE_BAND_HP_HZ, 0.7071)
-        sideVoiceBandLp.setLowPass(sampleRateHz, l5.SIDE_VOICE_BAND_LP_HZ, 0.7071)
+        // Exact complementary 2nd-order BP vocal cradle (f0=sqrt(480*2800)=1159 Hz, Q=f0/(2800-480)=0.50 -> -3 dB @ 480 & 2800 Hz,
+        // 0.000 dB resonant bump under any ducking, 0.000 deg M/S phase shift) + 3 exact phase-free 1-pole Bark sub-bands
+        val fLo = l5.SIDE_VOICE_BAND_HP_HZ
+        val fHi = l5.SIDE_VOICE_BAND_LP_HZ
+        val f0 = sqrt(fLo * fHi)
+        val qBp = f0 / (fHi - fLo).coerceAtLeast(100.0)
+        sideVoiceCradleBp.setBandPass(sampleRateHz, f0, qBp)
+        sideAirHp.setHighPass(sampleRateHz, fHi, 0.7071)
+        sideTrHp.setHighPass(sampleRateHz, fLo, 0.7071)
         vocSplit1A = 1.0 - exp(-2.0 * PI * l5.SIDE_VOC_SPLIT1_HZ / sampleRateHz)
         vocSplit2A = 1.0 - exp(-2.0 * PI * l5.SIDE_VOC_SPLIT2_HZ / sampleRateHz)
         sideLowMidCleanBand.setBandPass(sampleRateHz, l5.SIDE_LOW_MID_CLEAN_HZ, 1.00)
@@ -100,8 +111,9 @@ class SidePlane : DspStage {
         sideDevBoxCut.resetState()
         sideDevGlareCut.resetState()
         sideMudBand.resetState()
-        sideVoiceBandHp.resetState()
-        sideVoiceBandLp.resetState()
+        sideVoiceCradleBp.resetState()
+        sideAirHp.resetState()
+        sideTrHp.resetState()
         vocSplit1Lp = 0.0
         vocSplit2Lp = 0.0
         sideLowMidCleanBand.resetState()
@@ -233,10 +245,9 @@ class SidePlane : DspStage {
         // frees <480 Hz orchestral warmth & >2.8 kHz air; calm cap -2.2 dB -> battle cap -4.7 dB
         // Smoothly relaxes during confirmed pure music (`musicPureScore`) so instruments retain stereo bloom
         if (isNextOrCustom) {
-            val sideAbove480 = sideVoiceBandHp.process(sideOut)
-            val sideWarmLow = sideOut - sideAbove480
-            val sideVocBand = sideVoiceBandLp.process(sideAbove480)
-            val sideAirHigh = sideAbove480 - sideVocBand
+            val sideVocBand = sideVoiceCradleBp.process(sideOut)
+            val sideAbove480 = sideTrHp.process(sideOut)
+            val sideAirHigh = sideAirHp.process(sideOut)
             // Phase-free 1-pole cascade aligned with STFT Bark edges (800 Hz & 1900 Hz)
             vocSplit1Lp += vocSplit1A * (sideVocBand - vocSplit1Lp)
             val sideVocLow = vocSplit1Lp
@@ -295,8 +306,11 @@ class SidePlane : DspStage {
 
             val offCenterPanMatch = 1.0 + 0.38 * offCenterVocW
             val sfWidthMul = 1.0 + DspTuning.L8_StreamAdapt.WIDTH_OPEN_MAX * frame.sfWidthBoost * (1.0 - vocGate)
-            val airSfxLift = 1.0 + 0.16 * sfxEff * frame.stemSfxCrack
-            sideOut = (sideWarmLow + (sideVocShaped * offCenterPanMatch + sideAirHigh * airSfxLift) * sideMicroLift) * sfWidthMul
+            val airSfxLift = 0.16 * sfxEff * frame.stemSfxCrack
+            // Complementary subtractive vocal cradle: sideOut + (shaped - sideVocBand) guarantees 0.000 dB bump & 0 deg M/S phase shift
+            val cradleDelta = sideVocShaped * offCenterPanMatch - sideVocBand
+            val microAdd = (sideAbove480 + cradleDelta) * (sideMicroLift - 1.0)
+            sideOut = (sideOut + cradleDelta + airSfxLift * sideAirHigh * sideMicroLift + microAdd) * sfWidthMul
             // [LOOP 10 v2] Neural 225 Hz overlap anti-mud pocket on Side (0.00 dB at 82 Hz & 0.00 dB on solo voice/music)
             val nmSig = neuralAntiMudBand.process(sideSpatial)
             val vRemix = frame.neuralVoiceRemix.coerceIn(0.0, 1.5)
