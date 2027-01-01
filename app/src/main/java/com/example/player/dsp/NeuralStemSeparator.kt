@@ -507,8 +507,9 @@ class NeuralStemSeparator {
         val vmBShare = vmBg / vmDen
         val ovVocA = smoothStep(0.14, 0.44, stemVoice)
         val ovVocB = smoothStep(0.18, 0.48, lowVocNum / (lowVocDen + 1e-18))
-        val ovVocC = smoothStep(0.18, 0.42, vmVShare)
-        val ovVoc = maxOf(ovVocA, ovVocB, ovVocC)
+        val ovVocC = smoothStep(0.12, 0.36, vmVShare)
+        val ovVocD = smoothStep(0.12, 0.34, voiceMaskMid)
+        val ovVoc = maxOf(ovVocA, ovVocB, ovVocC, ovVocD)
         val ovBgA = smoothStep(0.16, 0.48, lowBgNum / (lowVocDen + 1e-18))
         val ovBgB = smoothStep(0.20, 0.52, stemMusic + stemSfx)
         val ovBg = if (ovBgA > ovBgB) ovBgA else ovBgB
@@ -516,7 +517,7 @@ class NeuralStemSeparator {
         val tVoiceMask = smoothStep(0.14, 0.45, vmVShare) *
             smoothStep(0.20, 0.56, vmBShare) * g
         bassClean += (if (tBassClean > bassClean) aAtk else aRel) * (tBassClean - bassClean)
-        lowOverlap += (if (tLowOverlap > lowOverlap) aAtk else aRel) * (tLowOverlap - lowOverlap)
+        lowOverlap += (if (tLowOverlap > lowOverlap) aAtk else 0.32 * aRel) * (tLowOverlap - lowOverlap)
         voiceMasking += (if (tVoiceMask > voiceMasking) aAtk else aRel) * (tVoiceMask - voiceMasking)
     }
 

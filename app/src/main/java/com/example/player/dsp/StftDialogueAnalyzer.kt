@@ -624,8 +624,9 @@ class StftDialogueAnalyzer {
                 val nb = nsBinBand[k]
                 if (nb >= 0) {
                     val signedInPh = (plr / (0.5 * (pll + prr) + 1e-20)).coerceIn(-1.0, 1.0)
+                    val effCoh = if (nb < 7) signedInPh else (0.5 * signedInPh + 0.5 * coher)
                     nsBandE[nb] += eBin
-                    nsBandInPhNum[nb] += eBin * signedInPh * (1.0 - 0.45 * bal)
+                    nsBandInPhNum[nb] += eBin * effCoh * (1.0 - 0.45 * bal)
                     nsBandPanNum[nb] += eBin * bal
                     nsBandSumE[nb] += eBin
                     nsBandCnt[nb]++
@@ -915,7 +916,8 @@ class StftDialogueAnalyzer {
                 val cntB = nsBandCnt[b]
                 val meanB = nsBandSumE[b] / cntB.coerceAtLeast(1) + 1e-20
                 val p2mB = if (cntB >= 2) nsBandPeak[b] / meanB else 1.0
-                val bTone = smoothStep(1.5, 6.0, p2mB).coerceIn(0.0, 1.0)
+                val normPeak = (p2mB - 1.0) / max(1.0, min(cntB.toDouble(), 6.0) - 1.0)
+                val bTone = smoothStep(0.12, 0.85, normPeak).coerceIn(0.0, 1.0)
                 if (hadPrev) {
                     nsBandFastE[b] += nsBandFastA * (share - nsBandFastE[b])
                     nsBandSlowE[b] += nsBandSlowA * (share - nsBandSlowE[b])

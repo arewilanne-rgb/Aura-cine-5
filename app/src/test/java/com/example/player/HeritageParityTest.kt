@@ -683,12 +683,17 @@ class HeritageParityTest {
         assertTrue("Brickwalled loud stream must trigger sfDynLift (got ${cLoud.frame.sfDynLift})", cLoud.frame.sfDynLift > 0.25)
         assertTrue("Harsh 3.4 kHz stream must trigger sfHarshAssist (got ${cLoud.frame.sfHarshAssist})", cLoud.frame.sfHarshAssist > 0.20)
 
-        // 3) Quiet stream (-28 dBFS) -> positive macro gain
+        // 3) Quiet cinema dialogue stream (~ -28 dBFS) -> positive macro gain (not pure steady music)
         val cQuiet = setupChain(AuraCalMode.NEXT)
         for (n in 0 until sampleRate * 6) {
             val t = n.toDouble() / sampleRate
-            val s = 0.045 * sin(2.0 * PI * 440.0 * t) + 0.025 * sin(2.0 * PI * 880.0 * t)
-            cQuiet.processSample(s, s * 0.85, 1.0, 1.0, 0.72, false)
+            val syll = 0.25 + 0.75 * kotlin.math.max(0.0, sin(2.0 * PI * 3.8 * t))
+            val s = syll * (
+                0.042 * sin(2.0 * PI * 165.0 * t) +
+                0.038 * sin(2.0 * PI * 540.0 * t) +
+                0.024 * sin(2.0 * PI * 1620.0 * t)
+            )
+            cQuiet.processSample(s, s, 1.0, 1.0, 0.72, false)
         }
         assertTrue("Quiet stream must trigger positive macro gain (got ${cQuiet.frame.sfMacroGainDb})", cQuiet.frame.sfMacroGainDb > 0.5)
     }

@@ -678,8 +678,9 @@ function extractSequence(stemsLR, mixL, mixR, ctx = STFT_512) {
       }
       const b = binBand[k];
       if (b >= 0) {
+        const effCoh = b < 7 ? signedInPh : (0.5 * signedInPh + 0.5 * coher);
         bandE[b] += eBin;
-        bandInPhNum[b] += eBin * signedInPh * (1 - 0.45 * bal);
+        bandInPhNum[b] += eBin * effCoh * (1 - 0.45 * bal);
         bandDiffNum[b] += eBin * (1 - coher);
         bandPan[b] += eBin * bal;
         bandSumE[b] += eBin;
@@ -712,9 +713,11 @@ function extractSequence(stemsLR, mixL, mixR, ctx = STFT_512) {
       const share = (eb + 1e-18) / (totE + 1e-18);
       const flux = h === 0 ? 0 : Math.max(0, (eb - prevBandE[b]) / (eb + prevBandE[b] + 1e-18));
       const pan = clamp(bandPan[b] / (eb + 1e-18), 0, 1);
-      const meanB = bandSumE[b] / Math.max(1, bandCnt[b]) + 1e-20;
-      const p2mB = bandCnt[b] >= 2 ? (bandPeak[b] / meanB) : 1.0;
-      const tone = clamp(smoothStep(1.5, 6.0, p2mB), 0, 1);
+      const cntB = bandCnt[b];
+      const meanB = bandSumE[b] / Math.max(1, cntB) + 1e-20;
+      const p2mB = cntB >= 2 ? (bandPeak[b] / meanB) : 1.0;
+      const normPeak = (p2mB - 1.0) / Math.max(1.0, Math.min(cntB, 6.0) - 1.0);
+      const tone = clamp(smoothStep(0.12, 0.85, normPeak), 0, 1);
       if (h > 0) {
         bandFastE[b] += aBF * (share - bandFastE[b]);
         bandSlowE[b] += aBS * (share - bandSlowE[b]);
@@ -835,11 +838,17 @@ function buildDataset(numSeq, seed, enrichAnchors = true) {
         stems[0] = genBaritoneClip(seqLenSamples, rng, rng() < 0.45);
         active[0] = true;
       } else if (hardMode === 1) {
-        // Deep male baritone + orchestra / sustained bass (-6..+6 dB SNR)
-        stems[0] = genBaritoneClip(seqLenSamples, rng, rng() < 0.35);
-        stems[2] = genMusicClip(seqLenSamples, rng, rng() < 0.55 ? 8 : 9 + Math.floor(rng() * 3));
+        // Dialogue (baritone or warm/mid-register) + loud warm/orchestral score & sustained bass (-11..+5 dB SNR)
+        stems[0] = rng() < 0.40 ? genBaritoneClip(seqLenSamples, rng, rng() < 0.35) : genVoiceClip(seqLenSamples, rng, rng() < 0.60 ? 2 : Math.floor(rng() * 7));
+        const useWarmBed = rng() < 0.55;
+        stems[2] = genMusicClip(seqLenSamples, rng, useWarmBed ? (rng() < 0.5 ? 4 : 5) : (rng() < 0.35 ? 8 : 9 + Math.floor(rng() * 3)));
+        if (useWarmBed || rng() < 0.55) {
+          const bLay = genMusicClip(seqLenSamples, rng, 8);
+          const bW = 0.55 + rng() * 0.65;
+          for (let n = 0; n < seqLenSamples; n++) { stems[2].L[n] += bLay.L[n] * bW; stems[2].R[n] += bLay.R[n] * bW; }
+        }
         active[0] = true; active[2] = true;
-        const snrDb = -6 + rng() * 12;
+        const snrDb = -11 + rng() * 16;
         gStems[0] = 0.65 * Math.pow(10, snrDb / 20);
         gStems[2] = 0.65;
       } else if (hardMode === 2) {
@@ -903,7 +912,7 @@ function buildDataset(numSeq, seed, enrichAnchors = true) {
       active[pr[0]] = true; active[pr[1]] = true;
       if (pr[0] === 0 && pr[1] === 2) {
         const rb = rng();
-        if (rb < 0.65) isPureBassPair = true;
+        if (rb < 0.42) isPureBassPair = true;
         else if (rb < 0.85) hasSubBass = true;
       }
     } else if (r < 0.76) {
@@ -931,7 +940,7 @@ function buildDataset(numSeq, seed, enrichAnchors = true) {
           ? 7
           : (isVxm3 && rng() < 0.55)
             ? (rng() < 0.5 ? 4 : 5)
-            : (hasSubBass ? 9 + Math.floor(rng() * 3) : Math.floor(rng() * 12));
+            : (hasSubBass ? (active[0] && rng() < 0.45 ? (rng() < 0.5 ? 4 : 5) : 9 + Math.floor(rng() * 3)) : Math.floor(rng() * 12));
     const sfxVar = isDenseBattle
       ? (rng() < 0.35 ? 5 : rng() < 0.65 ? 4 : Math.floor(rng() * 4))
       : (isPureSfx && rng() < 0.40 ? 5 : Math.floor(rng() * 6));
@@ -1208,13 +1217,243 @@ function loadRealSplit(realRoot, split, seqLenSamples) {
   result.sfxEsc = result.sfx.filter((s) => !path.basename(s.filePath).startsWith("musdb_drums__"));
   result.sfxLow = result.sfx.filter((s) => s.isLowSfx);
   result.sfxCrack = result.sfx.filter((s) => s.isCrackSfx);
+  // Load real/simulated RIR bank from <realRoot>/<split>/rirs (or manifest.json)
+  const rirDir = path.join(realRoot, split, "rirs");
+  const rirFiles = fs.existsSync(rirDir) ? fs.readdirSync(rirDir).filter((f) => f.endsWith(".wav")).sort() : [];
+  result.rirs = [];
+  for (const rf of rirFiles) {
+    const tail = loadRirTail(path.join(rirDir, rf));
+    if (tail) result.rirs.push(tail);
+  }
   console.log(
     `  Indexed ${split}: voice=${result.voice.length} (${result.voiceBySpk.length} spk), ` +
     `sfx=${result.sfx.length} (esc=${result.sfxEsc.length}, drums=${result.sfxDrums.length}), ` +
     `music=${result.music.length} (harm=${result.musicHarm.length}, full=${result.musicFull.length}, bass=${result.musicBass.length}, solo=${result.musicSolo.length}), ` +
-    `ambience=${result.ambience.length} (${result.ambByCat.length} classes)`
+    `ambience=${result.ambience.length} (${result.ambByCat.length} classes), ` +
+    `rirs=${result.rirs.length}`
   );
   return result;
+}
+
+// --- Real Stereo RIR Bank + Fast Radix-2 FFT Convolution (preserves 100% 48 kHz dry bandwidth) ---
+
+const RIR_MAX_TAIL = 8192; // ~170 ms room tail at 48 kHz
+const CONV_FFT_N = 32768;  // covers up to 24576 samples + 8192 tail in 1 FFT pass
+let _convFftCtx = null;
+function getConvFftCtx() {
+  if (!_convFftCtx) {
+    const half = CONV_FFT_N >> 1;
+    const br = new Uint16Array(CONV_FFT_N);
+    const cos = new Float64Array(half);
+    const sin = new Float64Array(half);
+    let bits = 0;
+    while ((1 << bits) < CONV_FFT_N) bits++;
+    for (let i = 0; i < CONV_FFT_N; i++) {
+      let x = i, y = 0;
+      for (let b = 0; b < bits; b++) { y = (y << 1) | (x & 1); x >>= 1; }
+      br[i] = y;
+    }
+    for (let k = 0; k < half; k++) {
+      cos[k] = Math.cos((2 * Math.PI * k) / CONV_FFT_N);
+      sin[k] = Math.sin((2 * Math.PI * k) / CONV_FFT_N);
+    }
+    _convFftCtx = {
+      fftN: CONV_FFT_N, half, br, cos, sin,
+      reA: new Float64Array(CONV_FFT_N), imA: new Float64Array(CONV_FFT_N),
+      reB: new Float64Array(CONV_FFT_N), imB: new Float64Array(CONV_FFT_N),
+    };
+  }
+  return _convFftCtx;
+}
+
+function fftInPlaceRadix2(re, im, ctx, inverse = false) {
+  const { fftN, half, br, cos, sin } = ctx;
+  for (let i = 0; i < fftN; i++) {
+    const j = br[i];
+    if (j > i) {
+      let t = re[i]; re[i] = re[j]; re[j] = t;
+      t = im[i]; im[i] = im[j]; im[j] = t;
+    }
+  }
+  const sgn = inverse ? 1 : -1;
+  for (let size = 2, step = half; size <= fftN; size <<= 1, step >>= 1) {
+    const h = size >> 1;
+    for (let s0 = 0; s0 < fftN; s0 += size) {
+      for (let k = 0, tw = 0; k < h; k++, tw += step) {
+        const a = s0 + k, b = a + h;
+        const wr = cos[tw], wi = sgn * sin[tw];
+        const xr = re[b] * wr - im[b] * wi;
+        const xi = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - xr;
+        im[b] = im[a] - xi;
+        re[a] += xr;
+        im[a] += xi;
+      }
+    }
+  }
+  if (inverse) {
+    const invN = 1 / fftN;
+    for (let i = 0; i < fftN; i++) { re[i] *= invN; im[i] *= invN; }
+  }
+}
+
+function loadRirTail(filePath) {
+  const info = parseWavHeader(filePath);
+  if (!info || info.totalFrames < 512) return null;
+  const maxFrames = Math.min(info.totalFrames, 24000);
+  const frameBytes = info.ch * 2;
+  const buf = Buffer.alloc(maxFrames * frameBytes);
+  const fd = fs.openSync(filePath, "r");
+  try {
+    fs.readSync(fd, buf, 0, maxFrames * frameBytes, info.dataOff);
+  } finally {
+    fs.closeSync(fd);
+  }
+  const mono = new Float32Array(maxFrames);
+  let peakIdx = 0, peakAbs = 0;
+  for (let i = 0; i < maxFrames; i++) {
+    const v = info.ch === 1
+      ? buf.readInt16LE(i * 2) / 32768
+      : 0.5 * (buf.readInt16LE(i * 4) + buf.readInt16LE(i * 4 + 2)) / 32768;
+    mono[i] = v;
+    const a = Math.abs(v);
+    if (a > peakAbs) { peakAbs = a; peakIdx = i; }
+  }
+  if (peakAbs < 1e-4) return null;
+  // Extract tail starting 1.5 ms after direct peak so dry direct path retains 100% 48 kHz studio bandwidth
+  const tailStart = Math.min(maxFrames - 128, peakIdx + 72);
+  const tailLen = Math.min(RIR_MAX_TAIL, maxFrames - tailStart);
+  if (tailLen < 256) return null;
+  const tail = new Float32Array(tailLen);
+  let eSum = 0;
+  for (let i = 0; i < tailLen; i++) {
+    // Cosine fade-out on last 256 samples to avoid truncation click
+    const fade = i > tailLen - 256 ? 0.5 * (1 + Math.cos((Math.PI * (i - (tailLen - 256))) / 256)) : 1.0;
+    const v = mono[tailStart + i] * fade;
+    tail[i] = v;
+    eSum += v * v;
+  }
+  if (eSum < 1e-8) return null;
+  const invNorm = 1 / Math.sqrt(eSum);
+  for (let i = 0; i < tailLen; i++) tail[i] *= invNorm;
+  // Precompute FFT of unit-energy tail for instant stereo convolution
+  const ctx = getConvFftCtx();
+  const Hre = new Float32Array(CONV_FFT_N);
+  const Him = new Float32Array(CONV_FFT_N);
+  const tmpRe = ctx.reB, tmpIm = ctx.imB;
+  tmpRe.fill(0); tmpIm.fill(0);
+  for (let i = 0; i < tailLen; i++) tmpRe[i] = tail[i];
+  fftInPlaceRadix2(tmpRe, tmpIm, ctx, false);
+  for (let i = 0; i < CONV_FFT_N; i++) { Hre[i] = tmpRe[i]; Him[i] = tmpIm[i]; }
+  return { Hre, Him, len: tailLen };
+}
+
+function convolveRealRirStereo(L, R, pool, drrDb, rng) {
+  if (!pool.rirs || pool.rirs.length === 0) {
+    const wet = clamp(Math.pow(10, -drrDb / 20), 0.08, 0.75);
+    applyRoomReverbInPlace(L, R, 0.24 + rng() * 0.30, wet);
+    return;
+  }
+  const N = L.length;
+  if (N + RIR_MAX_TAIL > CONV_FFT_N) {
+    const wet = clamp(Math.pow(10, -drrDb / 20), 0.08, 0.75);
+    applyRoomReverbInPlace(L, R, 0.24 + rng() * 0.30, wet);
+    return;
+  }
+  const idxL = Math.floor(rng() * pool.rirs.length);
+  let idxR = pool.rirs.length > 1 ? Math.floor(rng() * (pool.rirs.length - 1)) : 0;
+  if (pool.rirs.length > 1 && idxR >= idxL) idxR++;
+  const rirL = pool.rirs[idxL];
+  const rirR = pool.rirs[idxR];
+  const ctx = getConvFftCtx();
+  const wetGain = Math.pow(10, -drrDb / 20);
+
+  // Convolve L with rirL and R with rirR (cross-feed 25% for realistic stereo room diffusion)
+  const reA = ctx.reA, imA = ctx.imA;
+  reA.fill(0); imA.fill(0);
+  for (let i = 0; i < N; i++) { reA[i] = 0.85 * L[i] + 0.15 * R[i]; }
+  fftInPlaceRadix2(reA, imA, ctx, false);
+  for (let k = 0; k < CONV_FFT_N; k++) {
+    const ar = reA[k], ai = imA[k], hr = rirL.Hre[k], hi = rirL.Him[k];
+    reA[k] = ar * hr - ai * hi;
+    imA[k] = ar * hi + ai * hr;
+  }
+  fftInPlaceRadix2(reA, imA, ctx, true);
+  for (let i = 0; i < N; i++) L[i] += wetGain * reA[i];
+
+  reA.fill(0); imA.fill(0);
+  for (let i = 0; i < N; i++) { reA[i] = 0.85 * R[i] + 0.15 * L[i]; }
+  fftInPlaceRadix2(reA, imA, ctx, false);
+  for (let k = 0; k < CONV_FFT_N; k++) {
+    const ar = reA[k], ai = imA[k], hr = rirR.Hre[k], hi = rirR.Him[k];
+    reA[k] = ar * hr - ai * hi;
+    imA[k] = ar * hi + ai * hr;
+  }
+  fftInPlaceRadix2(reA, imA, ctx, true);
+  for (let i = 0; i < N; i++) R[i] += wetGain * reA[i];
+}
+
+function applyMicroItdInPlace(L, R, delaySamples, toRight) {
+  if (delaySamples <= 0.01) return;
+  const arr = toRight ? R : L;
+  const N = arr.length;
+  const dInt = Math.floor(delaySamples);
+  const frac = delaySamples - dInt;
+  for (let i = N - 1; i >= 0; i--) {
+    const i0 = i - dInt;
+    const s0 = i0 >= 0 ? arr[i0] : 0;
+    const s1 = i0 - 1 >= 0 ? arr[i0 - 1] : 0;
+    arr[i] = s0 + frac * (s1 - s0);
+  }
+}
+
+// Linear time-invariant spectral tilt (+/-2.5 dB) + optional codec LPF (12-16 kHz) applied identically to mix & all stems
+function applyLtiMasterColor(mixL, mixR, stems, tiltDb, lpfHz) {
+  const N = mixL.length;
+  // 1st-order high-shelf tilt around 1 kHz (biquad-lite bilinear)
+  const useTilt = Math.abs(tiltDb) > 0.15;
+  const useLpf = lpfHz > 0 && lpfHz < 20000;
+  if (!useTilt && !useLpf) return;
+
+  // Compute exact 1st-order shelf coefficients (pivot ~1 kHz)
+  let b0t = 1, b1t = 0, a1t = 0;
+  if (useTilt) {
+    const g = Math.pow(10, tiltDb / 20);
+    const k = Math.tan(Math.PI * 1000 / FS);
+    const norm = 1 / (k + 1);
+    b0t = (g + k) * norm;
+    b1t = (k - g) * norm;
+    a1t = (k - 1) * norm;
+  }
+  // 2nd-order Butterworth LPF at lpfHz
+  let b0l = 1, b1l = 0, b2l = 0, a1l = 0, a2l = 0;
+  if (useLpf) {
+    const K = Math.tan(Math.PI * lpfHz / FS);
+    const K2 = K * K;
+    const n = 1 / (1 + Math.SQRT2 * K + K2);
+    b0l = K2 * n; b1l = 2 * b0l; b2l = b0l;
+    a1l = 2 * (K2 - 1) * n;
+    a2l = (1 - Math.SQRT2 * K + K2) * n;
+  }
+  const filtCh = (arr) => {
+    let tx1 = 0, ty1 = 0, lx1 = 0, lx2 = 0, ly1 = 0, ly2 = 0;
+    for (let i = 0; i < N; i++) {
+      let x = arr[i];
+      if (useTilt) {
+        const y = b0t * x + b1t * tx1 - a1t * ty1;
+        tx1 = x; ty1 = y; x = y;
+      }
+      if (useLpf) {
+        const y = b0l * x + b1l * lx1 + b2l * lx2 - a1l * ly1 - a2l * ly2;
+        lx2 = lx1; lx1 = x; ly2 = ly1; ly1 = y; x = y;
+      }
+      arr[i] = x;
+    }
+  };
+  filtCh(mixL); filtCh(mixR);
+  for (let st = 0; st < STEMS; st++) {
+    if (stems[st].L) { filtCh(stems[st].L); filtCh(stems[st].R); }
+  }
 }
 
 function readRealSlice(item, startFrame, seqLenSamples) {
@@ -1319,7 +1558,7 @@ function sampleRealVoice(pool, N, rng, cinemaAug = false) {
     L[i] = raw[i] * gL;
     R[i] = raw[i] * gR;
   }
-  if (wantReverb) {
+  if (wantReverb && !(pool.rirs && pool.rirs.length > 0)) {
     applyRoomReverbInPlace(L, R, 0.20 + rng() * 0.28, 0.12 + rng() * 0.26);
   }
   return { L, R };
@@ -1392,7 +1631,7 @@ function sampleRealSfx(pool, N, rng, cinemaAug = false) {
     L[i] = raw[i] * gL;
     R[i] = raw[i] * gR;
   }
-  if (cinemaAug && rng() < 0.20) applyRoomReverbInPlace(L, R, 0.20 + rng() * 0.26, 0.10 + rng() * 0.22);
+  if (cinemaAug && !(pool.rirs && pool.rirs.length > 0) && rng() < 0.20) applyRoomReverbInPlace(L, R, 0.20 + rng() * 0.26, 0.10 + rng() * 0.22);
   return { L, R };
 }
 
@@ -1473,7 +1712,232 @@ function buildRealDataset(pool, numSeq, seed, cinemaAug = false, seqHops = 56) {
   const rng = mkRng(seed);
   const seqs = [];
   const seqLenSamples = FFT_N + HOP * seqHops;
+  const hasRealRirs = !!(pool.rirs && pool.rirs.length > 0);
+  const usePhysicalCinema = cinemaAug && hasRealRirs;
+
   for (let i = 0; i < numSeq; i++) {
+    if (usePhysicalCinema) {
+      // Physical 5.1->2.0 Cinema Mixer Topologies:
+      //   15% solos (dry + RIR) | 25% Voice + Ambience (-20..-4 dB)
+      //   20% Voice + Music (-16..+3 dB) + Ambience | 20% Action 4-stem
+      //   10% No-Voice (Music+Amb, Music+SFX, Explosion/SFX pure)
+      //   10% Hard Negatives (baritone 85-110 Hz vs 82 Hz double bass, centered cello Music, -30 dBFS whisper)
+      const rTop = rng();
+      const active = [false, false, false, false];
+      const stems = [
+        { L: null, R: null }, { L: null, R: null },
+        { L: null, R: null }, { L: null, R: null },
+      ];
+      const gRel = [1, 1, 1, 1];
+      let applyRirAll = rng() < 0.65;
+      const applyStaging = rng() < 0.55;
+      let forceWhisperGain = false;
+
+      if (rTop < 0.15) {
+        // 15% Solos (dry + RIR)
+        const sIdx = i % 4;
+        active[sIdx] = true;
+        if (sIdx === 0) stems[0] = sampleRealVoice(pool, seqLenSamples, rng, true);
+        else if (sIdx === 1) stems[1] = sampleRealSfx(pool, seqLenSamples, rng, true);
+        else if (sIdx === 2) stems[2] = sampleRealMusic(pool, seqLenSamples, rng, rng() < 0.25, true);
+        else stems[3] = sampleRealAmbience(pool, seqLenSamples, rng);
+      } else if (rTop < 0.40) {
+        // 25% Voice + Ambience (-20..-4 dB)
+        active[0] = true; active[3] = true;
+        stems[0] = sampleRealVoice(pool, seqLenSamples, rng, true);
+        stems[3] = sampleRealAmbience(pool, seqLenSamples, rng);
+        const ambDb = -20 + rng() * 16;
+        gRel[0] = 1.0;
+        gRel[3] = Math.pow(10, ambDb / 20);
+      } else if (rTop < 0.60) {
+        // 20% Voice + Music (-16..+10 dB, incl. bass-heavy score masking quiet dialogue) + optional Ambience/SFX
+        active[0] = true; active[2] = true;
+        const addSfx = rng() < 0.22;
+        active[1] = addSfx;
+        active[3] = !addSfx && rng() < 0.62;
+        stems[0] = sampleRealVoice(pool, seqLenSamples, rng, true);
+        stems[2] = sampleRealMusic(pool, seqLenSamples, rng, rng() < 0.25, true);
+        if (pool.musicBass.length > 0 && rng() < 0.40) {
+          const bass = sampleRealMusic(pool, seqLenSamples, rng, true, true);
+          const bG = 0.45 + rng() * 0.65;
+          for (let n = 0; n < seqLenSamples; n++) { stems[2].L[n] += bass.L[n] * bG; stems[2].R[n] += bass.R[n] * bG; }
+        }
+        if (rng() < 0.25) {
+          // Warm dark cinema score bed (gentle 1.4-2.6 kHz roll-off so dialogue F2/F3 cuts through above score)
+          const fcBed = 1400 + rng() * 1200;
+          const aBed = 1 - Math.exp((-2 * Math.PI * fcBed) / FS);
+          let bL1 = 0, bR1 = 0;
+          for (let n = 0; n < seqLenSamples; n++) {
+            bL1 += aBed * (stems[2].L[n] - bL1); bR1 += aBed * (stems[2].R[n] - bR1);
+            stems[2].L[n] = bL1; stems[2].R[n] = bR1;
+          }
+        }
+        if (active[1]) stems[1] = sampleRealSfx(pool, seqLenSamples, rng, true);
+        if (active[3]) stems[3] = sampleRealAmbience(pool, seqLenSamples, rng);
+        const musDb = -16 + rng() * 26; // -16..+10 dB
+        const ambDb = -22 + rng() * 12;
+        gRel[0] = 1.0;
+        gRel[1] = 0.45 + rng() * 0.75;
+        gRel[2] = Math.pow(10, musDb / 20);
+        gRel[3] = Math.pow(10, ambDb / 20);
+      } else if (rTop < 0.80) {
+        // 20% Action 4-stem simultaneous
+        active.fill(true);
+        stems[0] = sampleRealVoice(pool, seqLenSamples, rng, true);
+        stems[1] = sampleRealSfx(pool, seqLenSamples, rng, true);
+        stems[2] = sampleRealMusic(pool, seqLenSamples, rng, rng() < 0.35, true);
+        stems[3] = sampleRealAmbience(pool, seqLenSamples, rng);
+        if (pool.musicBass.length > 0 && rng() < 0.45) {
+          const bass = sampleRealMusic(pool, seqLenSamples, rng, true, true);
+          const bG = 0.50 + rng() * 0.70;
+          for (let n = 0; n < seqLenSamples; n++) { stems[2].L[n] += bass.L[n] * bG; stems[2].R[n] += bass.R[n] * bG; }
+        }
+        gRel[0] = 0.65 + rng() * 0.85;
+        gRel[1] = 0.55 + rng() * 0.95;
+        gRel[2] = 0.45 + rng() * 0.95;
+        gRel[3] = 0.16 + rng() * 0.46;
+      } else if (rTop < 0.90) {
+        // 10% No-Voice mixes (Music+Amb, Music+SFX, Explosion/SFX pure)
+        const nv = rng();
+        if (nv < 0.40) {
+          active[2] = true; active[3] = true;
+          stems[2] = sampleRealMusic(pool, seqLenSamples, rng, rng() < 0.30, true);
+          stems[3] = sampleRealAmbience(pool, seqLenSamples, rng);
+          gRel[2] = 0.90; gRel[3] = 0.25 + rng() * 0.55;
+        } else if (nv < 0.78) {
+          active[1] = true; active[2] = true;
+          stems[1] = sampleRealSfx(pool, seqLenSamples, rng, true);
+          stems[2] = sampleRealMusic(pool, seqLenSamples, rng, rng() < 0.25, true);
+          gRel[1] = 0.65 + rng() * 0.75; gRel[2] = 0.65 + rng() * 0.75;
+        } else {
+          active[1] = true;
+          stems[1] = rng() < 0.55 ? sampleRealSfx(pool, seqLenSamples, rng, true) : genSfxClip(seqLenSamples, rng, 5);
+        }
+      } else {
+        // 10% Hard Negatives (baritone 85-110 Hz vs 82 Hz double bass, centered solo cello Music, -30 dBFS whisper)
+        const hn = i % 3;
+        if (hn === 0) {
+          active[0] = true; active[2] = true;
+          stems[0] = genBaritoneClip(seqLenSamples, rng, false, 85 + rng() * 25);
+          stems[2] = genDoubleBassClip(seqLenSamples, rng, 82.4);
+          gRel[0] = 0.70 + rng() * 0.40; gRel[2] = 0.85 + rng() * 0.35;
+        } else if (hn === 1) {
+          // Centered solo cello / bowed low strings -> MUST be Music (never Voice)
+          active[2] = true;
+          stems[2] = genMusicClip(seqLenSamples, rng, 6);
+          applyRirAll = rng() < 0.55;
+        } else {
+          // Quiet whisper (-30 dBFS) over subtle ambience/room
+          active[0] = true; active[3] = rng() < 0.70;
+          stems[0] = rng() < 0.50 ? sampleRealVoice(pool, seqLenSamples, rng, true) : genVoiceClip(seqLenSamples, rng, 3);
+          if (active[3]) stems[3] = sampleRealAmbience(pool, seqLenSamples, rng);
+          gRel[0] = 0.85; gRel[3] = 0.35 + rng() * 0.45;
+          forceWhisperGain = true;
+        }
+      }
+
+      // Realistic 5.1->2.0 staging (55%): vocal pan +/-35% (35% of voices) + micro-ITD 0..0.25 ms (25%),
+      // music Side/Mid width 0.6..1.6, SFX pan +/-10..+/-85%
+      if (applyStaging) {
+        if (stems[0].L) {
+          if (rng() < 0.35) {
+            const pan = (rng() * 0.70 - 0.35);
+            const gL = Math.cos((pan + 1) * Math.PI * 0.25) * 1.4142;
+            const gR = Math.sin((pan + 1) * Math.PI * 0.25) * 1.4142;
+            const sl = stems[0].L, sr = stems[0].R;
+            for (let n = 0; n < seqLenSamples; n++) {
+              const m = 0.5 * (sl[n] + sr[n]);
+              sl[n] = m * gL; sr[n] = m * gR;
+            }
+          }
+          if (rng() < 0.25) {
+            applyMicroItdInPlace(stems[0].L, stems[0].R, rng() * 0.00025 * FS, rng() < 0.5);
+          }
+        }
+        if (stems[2].L) {
+          const wMul = 0.60 + rng() * 1.00; // Side/Mid x 0.6..1.6
+          const sl = stems[2].L, sr = stems[2].R;
+          for (let n = 0; n < seqLenSamples; n++) {
+            const m = 0.5 * (sl[n] + sr[n]), s = 0.5 * (sl[n] - sr[n]) * wMul;
+            sl[n] = m + s; sr[n] = m - s;
+          }
+        }
+        if (stems[1].L && rng() < 0.75) {
+          const sPan = (rng() < 0.5 ? -1 : 1) * (0.10 + rng() * 0.75);
+          const gL = Math.cos((sPan + 1) * Math.PI * 0.25) * 1.4142;
+          const gR = Math.sin((sPan + 1) * Math.PI * 0.25) * 1.4142;
+          const sl = stems[1].L, sr = stems[1].R;
+          for (let n = 0; n < seqLenSamples; n++) {
+            const m = 0.5 * (sl[n] + sr[n]);
+            sl[n] = m * gL; sr[n] = m * gR;
+          }
+        }
+      }
+
+      // Real Stereo RIR Convolution (65% of mixes) keeping exact source label (reverb voice = Voice, etc.)
+      if (applyRirAll) {
+        if (stems[0].L) convolveRealRirStereo(stems[0].L, stems[0].R, pool, 4 + rng() * 14, rng);   // Voice DRR +4..+18 dB
+        if (stems[2].L) convolveRealRirStereo(stems[2].L, stems[2].R, pool, 0 + rng() * 12, rng);   // Music DRR +0..+12 dB
+        if (stems[1].L) convolveRealRirStereo(stems[1].L, stems[1].R, pool, 2 + rng() * 12, rng);   // SFX   DRR +2..+14 dB
+      }
+
+      // Random global gain -32..-8 dBFS (level-invariance down to whispers)
+      const targetDbfs = forceWhisperGain ? (-32 + rng() * 5) : (-32 + rng() * 24);
+      const targetRms = Math.pow(10, targetDbfs / 20);
+      const mixL = new Float32Array(seqLenSamples);
+      const mixR = new Float32Array(seqLenSamples);
+      for (let st = 0; st < STEMS; st++) {
+        if (!stems[st].L) continue;
+        const sl = stems[st].L, sr = stems[st].R;
+        let sq = 0;
+        for (let n = 0; n < seqLenSamples; n++) sq += 0.5 * (sl[n] * sl[n] + sr[n] * sr[n]);
+        const rms = Math.sqrt(sq / seqLenSamples);
+        const g = gRel[st] * (rms > 1e-5 ? (0.14 / rms) : 1.0);
+        for (let n = 0; n < seqLenSamples; n++) {
+          sl[n] *= g; sr[n] *= g;
+          mixL[n] += sl[n]; mixR[n] += sr[n];
+        }
+      }
+      // Normalize overall mix RMS to exact targetDbfs (-32..-8 dBFS), scaling all stems identically
+      let mSq = 0;
+      for (let n = 0; n < seqLenSamples; n++) mSq += 0.5 * (mixL[n] * mixL[n] + mixR[n] * mixR[n]);
+      const mRms = Math.sqrt(mSq / seqLenSamples);
+      const gAll = mRms > 1e-6 ? Math.min(8.0, targetRms / mRms) : 1.0;
+      for (let n = 0; n < seqLenSamples; n++) { mixL[n] *= gAll; mixR[n] *= gAll; }
+      for (let st = 0; st < STEMS; st++) {
+        if (!stems[st].L) continue;
+        const sl = stems[st].L, sr = stems[st].R;
+        for (let n = 0; n < seqLenSamples; n++) { sl[n] *= gAll; sr[n] *= gAll; }
+      }
+
+      // Spectral tilt (+/-2.5 dB) + codec LPF (12-16 kHz) applied linearly to mix & all stems
+      const tiltDb = rng() < 0.55 ? (rng() * 5.0 - 2.5) : 0;
+      const lpfHz = rng() < 0.45 ? (12000 + rng() * 4000) : 0;
+      if (tiltDb !== 0 || lpfHz > 0) applyLtiMasterColor(mixL, mixR, stems, tiltDb, lpfHz);
+
+      // Gain-tracked soft bus compression (exact g[n] applied to mix AND all stems -> sum(stems) == mix)
+      if (rng() < 0.40) {
+        let env = 0;
+        const thr = targetRms * (0.95 + rng() * 0.65);
+        const aAtt = 1 - Math.exp(-1 / (0.008 * FS));
+        const aRel = 1 - Math.exp(-1 / (0.085 * FS));
+        for (let n = 0; n < seqLenSamples; n++) {
+          const pk = Math.max(Math.abs(mixL[n]), Math.abs(mixR[n]));
+          env += (pk > env ? aAtt : aRel) * (pk - env);
+          const cg = env > thr ? Math.pow(env / thr, 1 / 3.5 - 1) : 1.0;
+          mixL[n] *= cg; mixR[n] *= cg;
+          for (let st = 0; st < STEMS; st++) if (stems[st].L) { stems[st].L[n] *= cg; stems[st].R[n] *= cg; }
+        }
+      }
+
+      const stftCtx = (i & 1) === 1 ? STFT_1024 : STFT_512;
+      const seq = extractSequence(stems, mixL, mixR, stftCtx);
+      seq.active = active;
+      seq.numActive = active[0] + active[1] + active[2] + active[3];
+      seqs.push(seq);
+      continue;
+    }
+
     const r = rng();
     const active = [false, false, false, false];
     let isDenseBattle = false;
@@ -1531,7 +1995,6 @@ function buildRealDataset(pool, numSeq, seed, cinemaAug = false, seqHops = 56) {
         mixR[n] += sr[n];
       }
     }
-    // Proportional soft-knee bus compression on ~16% of mastered real cinema mixes (preserves exact IRM targets)
     if (cinemaAug && rng() < 0.16) {
       let env = 0;
       const thr = 0.14 * globalGain * 1.3;
@@ -1852,8 +2315,13 @@ function trainSequence(model, seq) {
           // Explicit cross-stem leakage penalties:
           //   Voice leaking into Amb (s=3) or Music/Bass (s=2) when Voice is present
           if (tv > 0.25 && err > 0 && (s === 3 || (s === 2 && fc < 240))) rw *= (s === 3 ? 2.1 : 1.85);
-          //   Bass/Music/Amb/SFX leaking into Voice (s=0) when non-Voice dominates (<240 Hz especially strict!)
-          if (s === 0 && (tm + ta + tx) > 0.35 && err > 0) rw *= (fc < 240 ? 2.35 : 1.55);
+          //   Bass/Music/Amb/SFX leaking into Voice (s=0) when Voice is genuinely absent (<240 Hz strict!)
+          if (s === 0 && tv < 0.05 && (tm + ta + tx) > 0.35 && err > 0) rw *= (fc < 240 ? 2.35 : 1.55);
+          //   Protect masked quiet Voice recall when Voice IS genuinely present alongside loud Music/SFX (including chest/formants where sub-bass dominates global energy)
+          if (s === 0 && tv >= 0.05 && ((tm + tx) > 0.35 || (gs[2] + gs[1]) > 0.45) && err < 0) {
+            if (fc >= 130 && fc <= 3600) rw = Math.max(rw, 0.28 * lowEmph) * 2.60;
+            else rw *= 1.85;
+          }
           dm += rw * sl1;
         }
         dMse[s] = dm;
@@ -2505,9 +2973,12 @@ if (LOAD_EXPORT_JSON) {
   trainSeqs = realTrainSeqs.concat(anchorSeqs);
   EPOCHS = CLI_EPOCHS || (RESUME_JSON_PATH ? 11 : 28);
   BASE_LR = CLI_LR || (RESUME_JSON_PATH ? 0.0028 : 0.0095);
-  TRAINING_CORPUS = CINEMA_AUG
-    ? "EARS-48k (6 spk balanced+reverb) + ESC-50 (all-pan) + MUSDB18-7 (harm/full/bass/stereo-drums) + deep-baritone/82Hz-bass/masked-dlg anchors"
-    : "EARS-48k (6 spk) + ESC-50 + MUSDB18-7 (inst+bass+drums) + enriched anchors";
+  const hasRirs = !!(realTrainPool && realTrainPool.rirs && realTrainPool.rirs.length > 0);
+  TRAINING_CORPUS = CINEMA_AUG && hasRirs
+    ? "EARS-48k (6 spk) + ESC-50 + MUSDB18-7 + OpenSLR-SLR28 stereo RIRs (disjoint 5.1->2.0 staging, bus comp, tilt/LPF) + bTone/bCoh>=780Hz + hard anchors"
+    : CINEMA_AUG
+      ? "EARS-48k (6 spk balanced+reverb) + ESC-50 (all-pan) + MUSDB18-7 (harm/full/bass/stereo-drums) + deep-baritone/82Hz-bass/masked-dlg anchors"
+      : "EARS-48k (6 spk) + ESC-50 + MUSDB18-7 (inst+bass+drums) + enriched anchors";
   console.log(`Dataset ready in ${((Date.now() - t0) / 1000).toFixed(2)}s (train=${trainSeqs.length} [${realTrainSeqs.length} real + ${anchorSeqs.length} anchors], realVal=${realValSeqs.length}, synthVal=${synthValSeqs.length}, resume=${RESUME_JSON_PATH || "scratch"})`);
 } else {
   console.log(`=== Training AuraStemNet-${BANDS >= 24 ? "v4" : "v3"} (bands=${BANDS} in=${IN_DIM} H=${HID_DIM} — Synthetic Balanced + Baritone/Bass Curriculum) ===`);
@@ -2677,7 +3148,7 @@ if (int8CinVal) {
 }
 const jsonOut = {
   model: modelLabel,
-  version: EXPORT_VERSION || (BANDS >= 24 ? "6.0.0-real-v4-24erb-h96" : (REAL_DATA_DIR ? "5.0.0-real-v5-104-h96-soup" : "5.0.0")),
+  version: EXPORT_VERSION || (BANDS >= 24 ? (CINEMA_AUG && realValPool?.rirs?.length ? "8.0.0-real-v4-24erb-h96-cinema-rir" : "6.0.0-real-v4-24erb-h96") : (REAL_DATA_DIR ? "5.0.0-real-v5-104-h96-soup" : "5.0.0")),
   trainingCorpus: TRAINING_CORPUS,
   quantization: "INT8_SYMMETRIC_PER_TENSOR",
   onnxOpset: 15,

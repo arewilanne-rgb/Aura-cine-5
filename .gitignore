@@ -18,3 +18,5 @@ local.properties
 debug.keystore
 .android-preview/
 /public/
+/corpus_raw/
+/corpus_48k/
