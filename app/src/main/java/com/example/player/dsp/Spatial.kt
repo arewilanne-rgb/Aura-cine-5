@@ -1142,13 +1142,14 @@ class Spatial : DspStage {
             vocHaloLpR += vocHaloLpA * (rawHaloR - vocHaloLpR)
             val roomNorm = effRoomMix.coerceIn(0.0, 1.0)
             val voiceMicroErMul = 1.0 + l10.VOICE_MICRO_ER_BOOST * voicePure
-            val haloGain = l5.VOC_HALO_MIX * (0.35 + 0.65 * vocGate) * voiceMicroErMul * dlgPriorityMul * roomNorm
+            val vocDryDuck = 1.0 - 0.72 * vocGate
+            val haloGain = (l5.VOC_HALO_MIX * 0.55) * (0.25 + 0.75 * vocDryDuck) * voiceMicroErMul * dlgPriorityMul * roomNorm
             val mTapL = vocHaloBuf[(vocHaloW - midEarlyTapL) and vocHaloMask].toDouble()
             val mTapR = vocHaloBuf[(vocHaloW - midEarlyTapR) and vocHaloMask].toDouble()
             midEarlyLpL += midEarlyLpA * ((0.60 * mTapL + 0.40 * mTapR) - midEarlyLpL)
             midEarlyLpR += midEarlyLpA * ((0.40 * mTapL + 0.60 * mTapR) - midEarlyLpR)
-            val midEarlyFloor = l5.MID_EARLY_FLOOR_MIN + (l5.MID_EARLY_FLOOR_MAX - l5.MID_EARLY_FLOOR_MIN) * roomNorm
-            val mDirectGain = midEarlyFloor * (0.25 + 0.75 * vocGate) * voiceMicroErMul * sidePresent * (effRoomMix * 1.4).coerceIn(0.0, 0.35)
+            val midEarlyFloor = (l5.MID_EARLY_FLOOR_MIN * 0.50) + (l5.MID_EARLY_FLOOR_MAX - l5.MID_EARLY_FLOOR_MIN) * 0.80 * roomNorm
+            val mDirectGain = midEarlyFloor * (0.22 + 0.78 * vocDryDuck) * voiceMicroErMul * sidePresent * (effRoomMix * 1.4).coerceIn(0.0, 0.35)
             rL += haloGain * vocHaloLpL + mDirectGain * midEarlyLpL
             rR += haloGain * vocHaloLpR + mDirectGain * midEarlyLpR
         } else {

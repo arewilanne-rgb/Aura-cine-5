@@ -601,8 +601,8 @@
           var punchScale = 0.6 + 0.8 * Math.max(0, Math.min(1, s.punch === undefined ? 0.5 : +s.punch));
           var roomScale = (0.2 + 1.6 * Math.max(0, Math.min(1, s.room === undefined ? 0.5 : +s.room))) * (s.cinema ? 1.15 : 1.0);
           var auraSpace = !s.external && s.space === "aura";
-          var immSpaceMul = auraSpace ? 1.14 : 1.0;
-          var reflSpaceMul = auraSpace ? 0.78 : 1.0;
+          var immSpaceMul = auraSpace ? 1.06 : 1.0;
+          var reflSpaceMul = auraSpace ? 0.68 : 1.0;
           var lk = lookName === "concert" ? { id: 5, imm: 1.18, bloom: 0.78, refl: 0.19, voice: 0.90, sub: 1.02 } : lookName === "voice" ? { id: 4, imm: 0.58, bloom: 0.20, refl: 0.02, voice: 1.38, sub: 0.52 } : lookName === "emotion" ? { id: 3, imm: 1.40, bloom: 0.96, refl: 0.26, voice: 1.32, sub: 1.24 } : lookName === "action" ? { id: 2, imm: 1.16, bloom: 0.72, refl: 0.07, voice: 1.18, sub: 1.20 } : lookName === "fantasy" ? { id: 1, imm: 1.24, bloom: 0.84, refl: 0.24, voice: 1.18, sub: 1.12 } : { id: 0, imm: 1.08, bloom: 0.70, refl: 0.14, voice: 1.12, sub: 1.08 };
           var lp = immersionNode._lp || (immersionNode._lp = [-1,-1,-1,-1,-1,-1,-1,-1,-1]);
           var bassRaw = Math.max(0, Math.min(1, s.bass || 0));
