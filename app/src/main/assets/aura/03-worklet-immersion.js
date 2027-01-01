@@ -2439,7 +2439,7 @@ if(isNextP){const aBg=barGuardTgt>this.barGuardSm?this.aBarGuardAtk:(barBlastRel
 const baritoneGuard=isNextP?this.barGuardSm:0;
 const barSubKeep=1-.96*baritoneGuard;
 const vocLowChestSig=this.gVocLowChest>1e-4?(1-.80*baritoneGuard)*this.gVocLowChest*this.bq(24,vocChestIn):0;
-const spkRumbleTrim=isNextP?(1-.12*rumbleW):1;
+const spkRumbleTrim=isNextP?(1-(this.heritage?.12:.24)*rumbleW):1;
 const imdGuard=spkNextP?this.ss(.14,.36,this.excEnv)*this.ss(.20,.65,this.dlgConf||0):0;
 const expBodyBoost=isNextP?(1+(this.heritage?.34:.30)*explosionW):1;
 const subRoom=isNextP?Math.max(T.sub.subRoomBsFloor,1-(1-T.sub.subRoomBsFloor)*this.ss(.62,.96,this.bS))*Math.max(T.sub.subRoomTotFloor,1-(1-T.sub.subRoomTotFloor)*this.ss(T.sub.subRoomTotLoDb,T.sub.subRoomTotHiDb,this.totDb)):1;
@@ -2560,7 +2560,7 @@ if(this.heritage){
 const subAdd=this.hRelSm*this.fastTanh((spkMix*subAddSpk+hpMix*subAddHp)/subCeil)*subCeil;
 const loArt=isNextP?(this.heritage?(1+barSubKeep*(.36+.80*this.wAct)*bGate*this.bAtt):(1+barSubKeep*((.34+.10*slamSpkGate)+(.72+.16*slamSpkGate)*this.wAct)*bGate*bAttTight)):(1+(.26+.82*this.wAct)*bGate*this.bAtt);
 const loCeil=(spkMix*(spkNextP?((isNextP&&!this.heritage)?(.79+.02*slamSpkGate):P.loCeilSpk):.80)+hpMix*P.loCeilHp)+((isNextP&&!this.heritage)?(.28+.03*slamSpkGate):.34)*bImpact;
-const spkRumbleConeTrim=spkNextP?(1-(this.heritage?.34:.26)*rumbleW)*(1-.22*imdGuard):1;
+const spkRumbleConeTrim=spkNextP?(1-(this.heritage?.34:.40)*rumbleW)*(1-.22*imdGuard):1;
 const gTdLo=(isNextP&&!this.heritage)?(1+(.48+.14*slamSpkGate)*(gTd-1)):gTd;
 const dirLoL=(spkMix*spkLoL*spkRumbleConeTrim+hpMix*lowL0)*loArt*gTdLo+vocLowChestSig;
 const dirLoR=(spkMix*spkLoR*spkRumbleConeTrim+hpMix*lowR0)*loArt*gTdLo+vocLowChestSig;
