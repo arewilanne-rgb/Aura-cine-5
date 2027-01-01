@@ -671,12 +671,12 @@
       var g = Math.max(0, atLog(ISO_F, G, f));
       if (spk && isNextTone) {
         if (f < 1000) {
-          g *= 0.90 * ramp(f, 80, 130);
-          return Math.min(g, 9.0);
+          g *= 0.35 * ramp(f, 85, 145);
+          return Math.min(g, 3.0);
         }
         var uVol = Math.min(1, Math.max(0, -volDb - 6) / 24);
-        g = g * 0.78 + uVol * (0.65 * bellAt(f, 3400, 0.95) + 0.95 * ramp(f, 4500, 10500));
-        return Math.min(g, 5.2);
+        g = g * 0.38 + uVol * (0.30 * bellAt(f, 3400, 0.95) + 0.45 * ramp(f, 5200, 10500));
+        return Math.min(g, 2.0);
       }
       g *= f < 1000 ? (spk ? 0.8 * ramp(f, 90, 150) : 0.7 * ramp(f, 30, 45)) : (spk ? 0.58 : 0.75);
       return Math.min(g, f < 1000 ? (spk ? 8 : 10) : (spk ? 3.5 : 4.8));
@@ -1993,7 +1993,7 @@ pico.instantiate_detection_memory = function(size)
       if (visionWorker) visionWorker.postMessage({type:"legacy", value:next === "reference"});
       // Aura 3D annule déjà le croisement des haut-parleurs : le relief ne le refait pas.
       // 17.6 : avec le Dolby Atmos de la tablette (espace « Dolby »), pas de seconde annulation de diaphonie.
-      var stacked = rendering === "mixed" && !settings.external && (advancedSelected() || settings.landscape && settings.space === "dolby");
+      var stacked = rendering === "mixed" && !settings.external && (advancedSelected() || (settings.landscape && (settings.space === "dolby" || settings.space === "aura")));
       if (node && stacked !== sentStacked) { sentStacked = stacked; node.port.postMessage({stacked:stacked}); }
       var dSpace = !!(settings.landscape && !settings.external && settings.space === "dolby");
       if (node && dSpace !== sentDolbySpace) { sentDolbySpace = dSpace; node.port.postMessage({dolbySpace:dSpace}); }

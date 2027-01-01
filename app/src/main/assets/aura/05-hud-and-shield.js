@@ -536,11 +536,11 @@
         // sur toute la bande : on garde la protection statique pleine à volume fort et on laisse le limiteur -1 dBTP gérer les crêtes.
         var volDbNow = isFinite(+s.vol) ? +s.vol : -6;
         var lowVolMarginScale = (isNextOrCustomLight && !s.external)
-          ? Math.max(0.18, Math.min(0.48, (volDbNow + 30) / 48))
+          ? Math.max(0.68, Math.min(0.92, (volDbNow + 36) / 36))
           : 1.0;
         var postMarginDb = (immersionNode && on && !strictRefOn)
           ? (isNextOrCustomLight
-              ? Math.max(0, Math.min(8.5, Math.max(0, cachedTonePeakDb) * 0.52 * lowVolMarginScale + Math.max(0, appliedBassDb - 0.25) * 0.55))
+              ? Math.max(0, Math.min(5.5, Math.max(0, cachedTonePeakDb) * 0.78 * lowVolMarginScale + Math.max(0, appliedBassDb - 0.25) * 0.55))
               : Math.max(0, Math.min(9.5, Math.max(0, cachedTonePeakDb) * 0.78 + Math.max(0, appliedBassDb) * 0.78 + (imm > 0 ? 0.55 : 0))))
           : 0;
         var tgtTrimGain = Math.min(0.9958, Math.pow(10, -postMarginDb / 20));
@@ -580,7 +580,7 @@
         wide.set(s.landscape && !s.external ? imm * (immersionNode ? (isNextOrCustomLight ? 0 : 0.25) : 1) : 0, s.external ? Math.pow(10, 4 * imm / 20) : 1);
         wide.envelop(envDbNow);
         wide.rearCue(null);   // 19.8 : la couleur « derrière » est posée dans le worklet, hors des impacts
-        glide(ac, rumble.frequency, s.external ? 12 : (immersionNode ? 42 : 62));
+        glide(ac, rumble.frequency, s.external ? 12 : (immersionNode ? (isNextOrCustomLight ? 58 : 42) : 62));
         glide(ac, bass.frequency, s.external ? 76 : 104); bass.Q.value = s.external ? 0.85 : 0.85;
         glide(ac, bass.gain, appliedBassDb);
         var lkNow = on ? currentLook() : LOOKS.none;
