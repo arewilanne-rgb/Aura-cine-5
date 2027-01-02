@@ -379,6 +379,7 @@ class DspFrame {
     var stftHarmonicity: Double = 0.0
     var stftCoherence: Double = 1.0
     var stftCohObj: Double = 0.0
+    var stftObjAzimuth: Double = 0.0
     var stftSpeakerChange: Double = 0.0
     var stftSyllabicMod: Double = 0.0
     var barkSideDuckAvg: Double = 0.0
@@ -443,6 +444,8 @@ class DspFrame {
     var neuralVoiceRemix: Double = 1.0
     // [Palier 1A] Zero-alloc STFT spectral-mask separated audio sidechains (0.0 on V66/CURRENT)
     var stemAmbAudio: Double = 0.0
+    var stemAmbAudioL: Double = 0.0
+    var stemAmbAudioR: Double = 0.0
     var stemBassNonVocAudio: Double = 0.0
 
     // Spatial comfort & live head tracking state (Lot 11)

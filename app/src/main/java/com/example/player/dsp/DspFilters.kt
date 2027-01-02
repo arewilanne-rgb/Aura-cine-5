@@ -461,17 +461,23 @@ class LinkwitzRiley4BandSplitter(
     private val lowCrossHz: Double = 200.0,
     private val highCrossHz: Double = 4000.0,
 ) {
-    private val lpLow1 = StereoBiquad()
-    private val lpLow2 = StereoBiquad()
-    private val apLowHighMatch = StereoBiquad()
+    // Shared coefficients for cascaded identical LR4 stages (5 coefficient sets instead of 9 biquad objects)
+    private var lpLB0 = 1.0; private var lpLB1 = 0.0; private var lpLB2 = 0.0; private var lpLA1 = 0.0; private var lpLA2 = 0.0
+    private var apLB0 = 1.0; private var apLB1 = 0.0; private var apLB2 = 0.0; private var apLA1 = 0.0; private var apLA2 = 0.0
+    private var hpLB0 = 1.0; private var hpLB1 = 0.0; private var hpLB2 = 0.0; private var hpLA1 = 0.0; private var hpLA2 = 0.0
+    private var lpHB0 = 1.0; private var lpHB1 = 0.0; private var lpHB2 = 0.0; private var lpHA1 = 0.0; private var lpHA2 = 0.0
+    private var hpHB0 = 1.0; private var hpHB1 = 0.0; private var hpHB2 = 0.0; private var hpHA1 = 0.0; private var hpHA2 = 0.0
 
-    private val hpLow1 = StereoBiquad()
-    private val hpLow2 = StereoBiquad()
-
-    private val lpHigh1 = StereoBiquad()
-    private val lpHigh2 = StereoBiquad()
-    private val hpHigh1 = StereoBiquad()
-    private val hpHigh2 = StereoBiquad()
+    // Flat TDF-II states (zero pointer indirection in hot process() loop)
+    private var z1LpL1L = 0.0; private var z2LpL1L = 0.0; private var z1LpL1R = 0.0; private var z2LpL1R = 0.0
+    private var z1LpL2L = 0.0; private var z2LpL2L = 0.0; private var z1LpL2R = 0.0; private var z2LpL2R = 0.0
+    private var z1ApL = 0.0; private var z2ApL = 0.0; private var z1ApR = 0.0; private var z2ApR = 0.0
+    private var z1HpL1L = 0.0; private var z2HpL1L = 0.0; private var z1HpL1R = 0.0; private var z2HpL1R = 0.0
+    private var z1HpL2L = 0.0; private var z2HpL2L = 0.0; private var z1HpL2R = 0.0; private var z2HpL2R = 0.0
+    private var z1LpH1L = 0.0; private var z2LpH1L = 0.0; private var z1LpH1R = 0.0; private var z2LpH1R = 0.0
+    private var z1LpH2L = 0.0; private var z2LpH2L = 0.0; private var z1LpH2R = 0.0; private var z2LpH2R = 0.0
+    private var z1HpH1L = 0.0; private var z2HpH1L = 0.0; private var z1HpH1R = 0.0; private var z2HpH1R = 0.0
+    private var z1HpH2L = 0.0; private var z2HpH2L = 0.0; private var z1HpH2R = 0.0; private var z2HpH2R = 0.0
 
     var lowL = 0.0; var lowR = 0.0
     var midL = 0.0; var midR = 0.0
@@ -479,41 +485,105 @@ class LinkwitzRiley4BandSplitter(
 
     fun configure(fs: Double) {
         val q = 0.7071067811865476
-        lpLow1.setLowPass(fs, lowCrossHz, q)
-        lpLow2.setLowPass(fs, lowCrossHz, q)
-        apLowHighMatch.setAllPass(fs, highCrossHz, q)
-
-        hpLow1.setHighPass(fs, lowCrossHz, q)
-        hpLow2.setHighPass(fs, lowCrossHz, q)
-
-        lpHigh1.setLowPass(fs, highCrossHz, q)
-        lpHigh2.setLowPass(fs, highCrossHz, q)
-        hpHigh1.setHighPass(fs, highCrossHz, q)
-        hpHigh2.setHighPass(fs, highCrossHz, q)
+        val tmp = StereoBiquad()
+        tmp.setLowPass(fs, lowCrossHz, q)
+        lpLB0 = tmp.b0; lpLB1 = tmp.b1; lpLB2 = tmp.b2; lpLA1 = tmp.a1; lpLA2 = tmp.a2
+        tmp.setAllPass(fs, highCrossHz, q)
+        apLB0 = tmp.b0; apLB1 = tmp.b1; apLB2 = tmp.b2; apLA1 = tmp.a1; apLA2 = tmp.a2
+        tmp.setHighPass(fs, lowCrossHz, q)
+        hpLB0 = tmp.b0; hpLB1 = tmp.b1; hpLB2 = tmp.b2; hpLA1 = tmp.a1; hpLA2 = tmp.a2
+        tmp.setLowPass(fs, highCrossHz, q)
+        lpHB0 = tmp.b0; lpHB1 = tmp.b1; lpHB2 = tmp.b2; lpHA1 = tmp.a1; lpHA2 = tmp.a2
+        tmp.setHighPass(fs, highCrossHz, q)
+        hpHB0 = tmp.b0; hpHB1 = tmp.b1; hpHB2 = tmp.b2; hpHA1 = tmp.a1; hpHA2 = tmp.a2
         resetState()
     }
 
     fun resetState() {
-        lpLow1.resetState(); lpLow2.resetState(); apLowHighMatch.resetState()
-        hpLow1.resetState(); hpLow2.resetState()
-        lpHigh1.resetState(); lpHigh2.resetState()
-        hpHigh1.resetState(); hpHigh2.resetState()
+        z1LpL1L = 0.0; z2LpL1L = 0.0; z1LpL1R = 0.0; z2LpL1R = 0.0
+        z1LpL2L = 0.0; z2LpL2L = 0.0; z1LpL2R = 0.0; z2LpL2R = 0.0
+        z1ApL = 0.0; z2ApL = 0.0; z1ApR = 0.0; z2ApR = 0.0
+        z1HpL1L = 0.0; z2HpL1L = 0.0; z1HpL1R = 0.0; z2HpL1R = 0.0
+        z1HpL2L = 0.0; z2HpL2L = 0.0; z1HpL2R = 0.0; z2HpL2R = 0.0
+        z1LpH1L = 0.0; z2LpH1L = 0.0; z1LpH1R = 0.0; z2LpH1R = 0.0
+        z1LpH2L = 0.0; z2LpH2L = 0.0; z1LpH2R = 0.0; z2LpH2R = 0.0
+        z1HpH1L = 0.0; z2HpH1L = 0.0; z1HpH1R = 0.0; z2HpH1R = 0.0
+        z1HpH2L = 0.0; z2HpH2L = 0.0; z1HpH2R = 0.0; z2HpH2R = 0.0
         lowL = 0.0; lowR = 0.0; midL = 0.0; midR = 0.0; highL = 0.0; highR = 0.0
     }
 
     fun process(inL: Double, inR: Double) {
-        val rawLowL = lpLow2.processL(lpLow1.processL(inL))
-        val rawLowR = lpLow2.processR(lpLow1.processR(inR))
-        lowL = apLowHighMatch.processL(rawLowL)
-        lowR = apLowHighMatch.processR(rawLowR)
+        // Low band: 2x LP @ lowCrossHz -> AP @ highCrossHz
+        val ll1L = lpLB0 * inL + z1LpL1L
+        z1LpL1L = lpLB1 * inL - lpLA1 * ll1L + z2LpL1L
+        z2LpL1L = lpLB2 * inL - lpLA2 * ll1L
+        val ll2L = lpLB0 * ll1L + z1LpL2L
+        z1LpL2L = lpLB1 * ll1L - lpLA1 * ll2L + z2LpL2L
+        z2LpL2L = lpLB2 * ll1L - lpLA2 * ll2L
+        val loL = apLB0 * ll2L + z1ApL
+        z1ApL = apLB1 * ll2L - apLA1 * loL + z2ApL
+        z2ApL = apLB2 * ll2L - apLA2 * loL
+        lowL = loL
 
-        val mhL = hpLow2.processL(hpLow1.processL(inL))
-        val mhR = hpLow2.processR(hpLow1.processR(inR))
+        val ll1R = lpLB0 * inR + z1LpL1R
+        z1LpL1R = lpLB1 * inR - lpLA1 * ll1R + z2LpL1R
+        z2LpL1R = lpLB2 * inR - lpLA2 * ll1R
+        val ll2R = lpLB0 * ll1R + z1LpL2R
+        z1LpL2R = lpLB1 * ll1R - lpLA1 * ll2R + z2LpL2R
+        z2LpL2R = lpLB2 * ll1R - lpLA2 * ll2R
+        val loR = apLB0 * ll2R + z1ApR
+        z1ApR = apLB1 * ll2R - apLA1 * loR + z2ApR
+        z2ApR = apLB2 * ll2R - apLA2 * loR
+        lowR = loR
 
-        midL = lpHigh2.processL(lpHigh1.processL(mhL))
-        midR = lpHigh2.processR(lpHigh1.processR(mhR))
-        highL = hpHigh2.processL(hpHigh1.processL(mhL))
-        highR = hpHigh2.processR(hpHigh1.processR(mhR))
+        // Mid-High split: 2x HP @ lowCrossHz
+        val hl1L = hpLB0 * inL + z1HpL1L
+        z1HpL1L = hpLB1 * inL - hpLA1 * hl1L + z2HpL1L
+        z2HpL1L = hpLB2 * inL - hpLA2 * hl1L
+        val mhL = hpLB0 * hl1L + z1HpL2L
+        z1HpL2L = hpLB1 * hl1L - hpLA1 * mhL + z2HpL2L
+        z2HpL2L = hpLB2 * hl1L - hpLA2 * mhL
+
+        val hl1R = hpLB0 * inR + z1HpL1R
+        z1HpL1R = hpLB1 * inR - hpLA1 * hl1R + z2HpL1R
+        z2HpL1R = hpLB2 * inR - hpLA2 * hl1R
+        val mhR = hpLB0 * hl1R + z1HpL2R
+        z1HpL2R = hpLB1 * hl1R - hpLA1 * mhR + z2HpL2R
+        z2HpL2R = hpLB2 * hl1R - hpLA2 * mhR
+
+        // Mid band: 2x LP @ highCrossHz
+        val ml1L = lpHB0 * mhL + z1LpH1L
+        z1LpH1L = lpHB1 * mhL - lpHA1 * ml1L + z2LpH1L
+        z2LpH1L = lpHB2 * mhL - lpHA2 * ml1L
+        val mL = lpHB0 * ml1L + z1LpH2L
+        z1LpH2L = lpHB1 * ml1L - lpHA1 * mL + z2LpH2L
+        z2LpH2L = lpHB2 * ml1L - lpHA2 * mL
+        midL = mL
+
+        val ml1R = lpHB0 * mhR + z1LpH1R
+        z1LpH1R = lpHB1 * mhR - lpHA1 * ml1R + z2LpH1R
+        z2LpH1R = lpHB2 * mhR - lpHA2 * ml1R
+        val mR = lpHB0 * ml1R + z1LpH2R
+        z1LpH2R = lpHB1 * ml1R - lpHA1 * mR + z2LpH2R
+        z2LpH2R = lpHB2 * ml1R - lpHA2 * mR
+        midR = mR
+
+        // High band: 2x HP @ highCrossHz
+        val hh1L = hpHB0 * mhL + z1HpH1L
+        z1HpH1L = hpHB1 * mhL - hpHA1 * hh1L + z2HpH1L
+        z2HpH1L = hpHB2 * mhL - hpHA2 * hh1L
+        val hiL = hpHB0 * hh1L + z1HpH2L
+        z1HpH2L = hpHB1 * hh1L - hpHA1 * hiL + z2HpH2L
+        z2HpH2L = hpHB2 * hh1L - hpHA2 * hiL
+        highL = hiL
+
+        val hh1R = hpHB0 * mhR + z1HpH1R
+        z1HpH1R = hpHB1 * mhR - hpHA1 * hh1R + z2HpH1R
+        z2HpH1R = hpHB2 * mhR - hpHA2 * hh1R
+        val hiR = hpHB0 * hh1R + z1HpH2R
+        z1HpH2R = hpHB1 * hh1R - hpHA1 * hiR + z2HpH2R
+        z2HpH2R = hpHB2 * hh1R - hpHA2 * hiR
+        highR = hiR
     }
 }
 
@@ -594,7 +664,7 @@ internal class StereoTptHighPass {
 
     fun setCutoff(fs: Double, fcHz: Double, q: Double = 0.7071067811865476) {
         val safeFc = fcHz.coerceIn(20.0, fs * 0.42)
-        if (safeFc == lastFc && fs == lastFs) return
+        if (abs(safeFc - lastFc) < 0.05 && fs == lastFs) return
         lastFc = safeFc
         lastFs = fs
         val g = kotlin.math.tan(PI * safeFc / fs)

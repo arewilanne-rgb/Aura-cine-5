@@ -97,6 +97,11 @@ class SubBass : DspStage {
     private var impactBodyAtkAlpha = 0.0015
     private var impactBodyRelAlpha = 0.0003
 
+    private var nextFiltersActiveLast = false
+    private var cpH2ActiveLast = false
+    private var cbHarmActiveLast = false
+    private var h4ActiveLast = false
+
     var lastHfFrontConf: Double = 0.0
         private set
     var lastHarmBackoff: Double = 1.0
@@ -218,6 +223,10 @@ class SubBass : DspStage {
         excursionEnv = 0.0; cleanBassFundEnv = 0.0; stemBassNonVocEnv = 0.0; subFundEnv = 0.0; midBassEnv = 0.0; lastHarmBackoff = 1.0
         cbFundDelayBuf.fill(0f); cbFundDelayW = 0
         subLimGain = 1.0
+        nextFiltersActiveLast = false
+        cpH2ActiveLast = false
+        cbHarmActiveLast = false
+        h4ActiveLast = false
     }
 
     fun updateImpactTimes(attackMs: Double, bodyMs: Double) {
@@ -267,15 +276,27 @@ class SubBass : DspStage {
         }
         frame.riserVeto = riserVeto
 
-        // 2. > 2 kHz wide-band spectral rise verifier (confirms real transient impact, rejects pure low swells)
-        val hfSig = impactHfHpf.process(frame.mid + 0.55 * frame.side)
-        val hfAbs = abs(hfSig)
-        hfFastEnv += (if (hfAbs > hfFastEnv) hfFastAtk else hfFastRel) * (hfAbs - hfFastEnv)
-        hfSlowEnv += hfSlowAlpha * (hfAbs - hfSlowEnv)
-        val hfRiseRatio = hfFastEnv / (hfSlowEnv + 0.0015)
-        val hfInstConf = smoothStep(0.0022, 0.0095, hfFastEnv) * smoothStep(1.18, 1.75, hfRiseRatio)
-        hfFrontHold = if (hfInstConf > hfFrontHold) hfInstConf else hfFrontHold * hfHoldDecay
-        val hfFrontGate = if (isNextOrCustom) hfFrontHold else 1.0
+        // 2. > 2 kHz wide-band spectral rise verifier (confirms real transient impact, rejects pure low swells; Next/Custom only)
+        val hfFrontGate: Double
+        if (isNextOrCustom) {
+            nextFiltersActiveLast = true
+            val hfSig = impactHfHpf.process(frame.mid + 0.55 * frame.side)
+            val hfAbs = abs(hfSig)
+            hfFastEnv += (if (hfAbs > hfFastEnv) hfFastAtk else hfFastRel) * (hfAbs - hfFastEnv)
+            hfSlowEnv += hfSlowAlpha * (hfAbs - hfSlowEnv)
+            val hfRiseRatio = hfFastEnv / (hfSlowEnv + 0.0015)
+            val hfInstConf = smoothStep(0.0022, 0.0095, hfFastEnv) * smoothStep(1.18, 1.75, hfRiseRatio)
+            hfFrontHold = if (hfInstConf > hfFrontHold) hfInstConf else hfFrontHold * hfHoldDecay
+            hfFrontGate = hfFrontHold
+        } else {
+            if (nextFiltersActiveLast) {
+                impactHfHpf.resetState()
+                subInfraLp.resetState()
+                hfFastEnv = 0.0; hfSlowEnv = 0.0; hfFrontHold = 0.0
+                nextFiltersActiveLast = false
+            }
+            hfFrontGate = 1.0
+        }
         lastHfFrontConf = hfFrontGate
 
         // 3. Split Impact Attack (3-10 ms) & Body (40-120 ms)
@@ -330,10 +351,10 @@ class SubBass : DspStage {
         val absSubM = abs(lowM)
         val spkNext = isNextOrCustom && !frame.isExternalEffective
 
-        // Track <55 Hz infrasonic excursion, <105 Hz fundamental, and natural 90-170 Hz mid-bass richness (excluding <85 Hz sub)
-        val infraSub = subInfraLp.process(subMidRef)
-        val absInf = abs(infraSub)
+        // Track <55 Hz infrasonic excursion, <105 Hz fundamental, and natural 90-170 Hz mid-bass richness (Next/Custom only)
         if (isNextOrCustom) {
+            val infraSub = subInfraLp.process(subMidRef)
+            val absInf = abs(infraSub)
             excursionEnv += (if (absInf > excursionEnv) excAtk else excRel) * (absInf - excursionEnv)
             subFundEnv += (if (absSubM > subFundEnv) bassSenseAtk else bassSenseRel) * (absSubM - subFundEnv)
             val midHigh = subMidRef - 0.5 * (subPhaseLpL + subPhaseLpR)
@@ -493,6 +514,7 @@ class SubBass : DspStage {
             }
             lastCinemaPunchEnv = cinemaPunchEnv
             if (cinemaPunchEnv > 1e-4) {
+                cpH2ActiveLast = true
                 cpSigEnv += (if (absCp > cpSigEnv) cpSigAtk else cpSigRel) * (absCp - cpSigEnv)
                 val uCp = (cpBp / (cpSigEnv + 1e-4)).coerceIn(-2.0, 2.0)
                 val cpH2 = cinemaPunchH2Bp.process((uCp * uCp - 0.5) * 0.5 * cpSigEnv)
@@ -506,7 +528,10 @@ class SubBass : DspStage {
                 subTotalR += cpSig
             } else {
                 cpSigEnv *= 0.96
-                cinemaPunchH2Bp.process(0.0)
+                if (cpH2ActiveLast) {
+                    cinemaPunchH2Bp.resetState()
+                    cpH2ActiveLast = false
+                }
             }
             subTotalL *= frame.quietFloorGate
             subTotalR *= frame.quietFloorGate
@@ -568,6 +593,7 @@ class SubBass : DspStage {
                 val cbH2Raw = (uCb * uCb - 0.5) * 0.80 * cbDenom
                 val cbH3Raw = (uCb * uCb * uCb - 0.75 * uCb) * 0.36 * cbDenom *
                     (1.0 - 0.62 * doubleBassW) * (0.42 + 0.58 * max(impactBodyEnv, frame.stemSfx))
+                cbHarmActiveLast = true
                 val cbNonVocHarm = cleanBassHarmBp.process(cbH2Raw + cbH3Raw)
                 val cbNonVocPurity = (1.0 - smoothStep(0.10, 0.30, frame.stemVoice)) *
                     smoothStep(0.18, 0.52, max(frame.stemMusic, frame.stemSfx))
@@ -581,8 +607,9 @@ class SubBass : DspStage {
                     )
                 subTotalL += cbSig
                 subTotalR += cbSig
-            } else {
-                cleanBassHarmBp.process(0.0)
+            } else if (cbHarmActiveLast) {
+                cleanBassHarmBp.resetState()
+                cbHarmActiveLast = false
             }
         }
         // Tablet-speaker 235 Hz de-muddy strictly on brickwalled low-crest streams or heavy cone excursion (0.00 dB at 82 Hz)
@@ -598,8 +625,11 @@ class SubBass : DspStage {
         }
 
         // Virtual Pitch H4 (120-195 Hz) strictly decoupled from H3/quadHarm:
-        // speaker-only Next/Custom, 0.0 on stemVoice/vocGate/headphones/V66/CURRENT, halved under active cleanBass
-        if (spkNext && frame.subBoostSm > 1e-4 && frame.stemVoice < 0.30 && vocGate < 0.35) {
+        // speaker-only Next/Custom, 0.0 on stemVoice/vocGate/headphones/V66/CURRENT, gated on real infrasonic energy
+        if (spkNext && frame.subBoostSm > 1e-4 && frame.stemVoice < 0.30 && vocGate < 0.35 &&
+            (excursionEnv > 0.0015 || absSubM > 0.003)
+        ) {
+            h4ActiveLast = true
             val cbActiveH4 = if (frame.stemBassClean > 1e-3 && frame.neuralBassDepth > 1e-3) {
                 smoothStep(0.05, 0.35, frame.stemBassClean * frame.neuralBassDepth)
             } else {
@@ -623,9 +653,11 @@ class SubBass : DspStage {
             val vpH4 = h4Band * 0.14 * h4Scale * h4VoiceCut * h4CleanBassScale * h4LevelGate * harmSelfBackoff * riserVeto
             subTotalL += vpH4
             subTotalR += vpH4
-        } else {
-            subH4Lpf.process(0.0)
-            vpH4Bp.process(0.0)
+        } else if (h4ActiveLast) {
+            subH4Lpf.resetState()
+            hilbertH4.resetState()
+            vpH4Bp.resetState()
+            h4ActiveLast = false
         }
 
         // Dedicated Sub-Bus Anti-IMD Limiter (catches massive sub peaks before they can intermodulate voices)

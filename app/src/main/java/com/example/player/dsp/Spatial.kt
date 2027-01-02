@@ -94,12 +94,29 @@ class Spatial : DspStage {
     private var fdnPreMask = 2047
     private var fdnPreW = 0
     private var fdnSpecPreBuf = FloatArray(2048)
+    private var fdnSpecPreBufL = FloatArray(2048)
+    private var fdnSpecPreBufR = FloatArray(2048)
     private var fdnSpecPreMask = 2047
     private var fdnSpecPreW = 0
     private var fdnScaleBuf = FloatArray(2048)
     private var fdnScaleMask = 2047
     private var fdnScaleW = 0
     private var fdnPreTap = 1056
+    // Bond #1: 32-tap Orthogonal Velvet-Noise All-Pass Decorrelator (2.5-26.0 ms, speakers NEXT/CUSTOM stereo only, zero-alloc)
+    private var vndLen = 2048
+    private var vndMask = 2047
+    private var vndW = 0
+    private var vndBufL = FloatArray(2048)
+    private var vndBufR = FloatArray(2048)
+    private val vndTapL = IntArray(32)
+    private val vndTapR = IntArray(32)
+    private val vndGainL = DoubleArray(32)
+    private val vndGainR = DoubleArray(32)
+    private var vndAirLpL = 0.0
+    private var vndAirLpR = 0.0
+    private var vndOutL = 0.0
+    private var vndOutR = 0.0
+    private var vndDirty = false
     private var fdnAirLp = 0.0
     private var fdnAirLpA = 0.54
     private var fdnAirLpMinA = 0.35
@@ -115,8 +132,10 @@ class Spatial : DspStage {
     private var fdnLp0 = 0.0; private var fdnLp1 = 0.0; private var fdnLp2 = 0.0; private var fdnLp3 = 0.0
     private var fdnLp4 = 0.0; private var fdnLp5 = 0.0; private var fdnLp6 = 0.0; private var fdnLp7 = 0.0
     private var fdnDiffX1 = 0.0; private var fdnDiffY1 = 0.0
-    private var fdnModPhase = 0.0
-    private var fdnModInc = 2.0 * PI * 0.35 / 48000.0
+    private var fdnModSin = 0.0; private var fdnModCos = 1.0
+    private var fdnModSinInc = sin(2.0 * PI * 0.35 / 48000.0)
+    private var fdnModCosInc = cos(2.0 * PI * 0.35 / 48000.0)
+    private var fdnModRenormCnt = 0
     private var fdnModDepthSamples = 12.0
 
     var xtcBufSize: Int = 64
@@ -166,11 +185,11 @@ class Spatial : DspStage {
     private var xtcFirGHiL = -1.0
     private var xtcFirFc = -1.0
 
-    // Chantier 2.1: Causal Woodworth-Kirke Stereo-Dipole 2x2 FIR (64 taps <=50 kHz, 128 taps >50 kHz; zero alloc)
+    // Chantier 2.1: Causal Woodworth-Kirke Stereo-Dipole 2x2 FIR (64 taps <=50 kHz, 128 taps >50 kHz; double-length mirror ring)
     private var sdK = 64
     private var sdMask = 63
     private var sdW = 0
-    private var sdBuf = FloatArray(64)
+    private var sdBuf = FloatArray(128)
     private var sdHL = FloatArray(64)
     private var sdHR = FloatArray(64)
     private var sdHLPrev = FloatArray(64)
@@ -262,6 +281,10 @@ class Spatial : DspStage {
     private var sdRoomBandCount = 9
     private var sdRoomRegActive = false
     private var sdRoomRegVersion = 0
+    private var roomXtcCacheValid = false
+    private var lastRoomXtcEnabled = false
+    private var lastRoomXtcLeftRef: List<Float>? = null
+    private var lastRoomXtcRightRef: List<Float>? = null
 
     // Chantier 2.2: Directional ER pan tracker + damped contralateral bounce + zero-alloc helper outputs
     private var erPanEnvL = 0.0
@@ -294,9 +317,11 @@ class Spatial : DspStage {
     private var respEnvA = 0.0005
     private var respSideEnv = 0.0
     private var respMidEnv = 1e-6
-    // Ultra-slow 0.035 Hz diffuse ambience micro-drift & 2.5 s scene-coupled ER depth (Next/Custom only)
-    private var ambDriftPhase = 0.0
-    private var ambDriftInc = 2.0 * PI * 0.035 / 48000.0
+    // Ultra-slow 0.035 Hz diffuse ambience micro-drift (coupled 2D quadrature oscillator) & 2.5 s scene-coupled ER depth (Next/Custom only)
+    private var ambDriftSin = 0.0; private var ambDriftCos = 1.0
+    private var ambDriftSinInc = sin(2.0 * PI * 0.035 / 48000.0)
+    private var ambDriftCosInc = cos(2.0 * PI * 0.035 / 48000.0)
+    private var ambDriftRenormCnt = 0
     private var erArcAlpha = 0.0000083
     private var erDepthModSm = 1.0
     // [BOOST+ Piste 1] Dynamic Stage Bloom on orchestral climaxes outside dialogue (+10..15% Plan 3 diffuse & aerial dome)
@@ -354,6 +379,8 @@ class Spatial : DspStage {
         if (fdnPreBuf.size != fdnPreLen) {
             fdnPreBuf = FloatArray(fdnPreLen)
             fdnSpecPreBuf = FloatArray(fdnPreLen)
+            fdnSpecPreBufL = FloatArray(fdnPreLen)
+            fdnSpecPreBufR = FloatArray(fdnPreLen)
             fdnScaleBuf = FloatArray(fdnPreLen)
         }
         fdnPreMask = fdnPreLen - 1
@@ -363,6 +390,16 @@ class Spatial : DspStage {
         fdnAirLpA = 1.0 - exp(-2.0 * PI * l5.FDN_AIR_LP_HZ / fs)
         fdnAirLpMinA = 1.0 - exp(-2.0 * PI * l5.FDN_AIR_LP_MIN_HZ / fs)
         fdnAirLpMaxA = 1.0 - exp(-2.0 * PI * l5.FDN_AIR_LP_MAX_HZ / fs)
+
+        // Bond #1: Deterministic 32-tap orthogonal Velvet-Noise All-Pass Decorrelator (2.5..26.0 ms, exact unit energy)
+        val newVndLen = max(2048, (fs * 0.032).toInt().nextPowerOfTwo())
+        if (vndBufL.size != newVndLen) {
+            vndBufL = FloatArray(newVndLen)
+            vndBufR = FloatArray(newVndLen)
+        }
+        vndLen = newVndLen
+        vndMask = newVndLen - 1
+        buildVelvetNoiseTaps(fs)
 
         tapRear1 = ((fs * 0.0190).toInt()).coerceIn(64, reflBufL.size - 8)
         tapRear2 = ((fs * 0.0290).toInt()).coerceIn(96, reflBufL.size - 8)
@@ -414,7 +451,9 @@ class Spatial : DspStage {
         fdnD5 = (1259.0 * fScale).toInt().coerceIn(32, fdnLen - 24)
         fdnD6 = (1471.0 * fScale).toInt().coerceIn(32, fdnLen - 24)
         fdnD7 = (1697.0 * fScale).toInt().coerceIn(32, fdnLen - 24)
-        fdnModInc = 2.0 * PI * l5.FDN_MOD_HZ / fs
+        val fdnModInc = 2.0 * PI * l5.FDN_MOD_HZ / fs
+        fdnModSinInc = sin(fdnModInc)
+        fdnModCosInc = cos(fdnModInc)
         fdnModDepthSamples = (l5.FDN_MOD_DEPTH_MS * 0.001 * fs).coerceIn(1.0, 16.0)
 
         val xtcLen = if (fs > 96000.0) 128 else 64
@@ -438,8 +477,8 @@ class Spatial : DspStage {
         rebuildXtcFir2x2(0.000137, 0.000137, 0.82, 0.82, l5.XTC_HI_SHADOW_LANDSCAPE_HZ)
 
         val newSdK = if (fs > 50000.0) 128 else 64
-        if (sdBuf.size != newSdK) {
-            sdBuf = FloatArray(newSdK)
+        if (sdHL.size != newSdK) {
+            sdBuf = FloatArray(newSdK * 2)
             sdHL = FloatArray(newSdK)
             sdHR = FloatArray(newSdK)
             sdHLPrev = FloatArray(newSdK)
@@ -451,6 +490,7 @@ class Spatial : DspStage {
         sdXfadePos = sdXfadeLen
         sdD = -1.0
         sdReqD = -1.0
+        roomXtcCacheValid = false
         xtcResetGen.incrementAndGet()
         rebuildXtcStereoDipole(d = 0.55, hx = 0.0, spkHalf = 0.163, calOffS = 0.0, isLand = true, s8uCal = true)
 
@@ -465,7 +505,9 @@ class Spatial : DspStage {
         respAtk = 1.0 - exp(-1.0 / (fs * 0.140))
         respRel = 1.0 - exp(-1.0 / (fs * 0.520))
         respEnvA = 1.0 - exp(-1.0 / (fs * 0.045))
-        ambDriftInc = 2.0 * PI * l5.AMB_DRIFT_HZ / fs
+        val ambDriftInc = 2.0 * PI * l5.AMB_DRIFT_HZ / fs
+        ambDriftSinInc = sin(ambDriftInc)
+        ambDriftCosInc = cos(ambDriftInc)
         erArcAlpha = 1.0 - exp(-1.0 / (fs * DspTuning.L1_FloorAndVocal.SCENE_ARC_TC_SEC))
         stageBloomAtk = 1.0 - exp(-1.0 / (fs * l5.STAGE_BLOOM_RISE_TC_SEC))
         stageBloomRel = 1.0 - exp(-1.0 / (fs * l5.STAGE_BLOOM_FALL_TC_SEC))
@@ -494,7 +536,11 @@ class Spatial : DspStage {
         vocHaloBuf.fill(0f); vocHaloW = 0; vocHaloHpState = 0.0; vocHaloLpL = 0.0; vocHaloLpR = 0.0
         midEarlyLpL = 0.0; midEarlyLpR = 0.0
         sidePresEnv = 0.0
-        fdnPreBuf.fill(0f); fdnPreW = 0; fdnSpecPreBuf.fill(0f); fdnSpecPreW = 0; fdnScaleBuf.fill(1f); fdnScaleW = 0; fdnAirLp = 0.0
+        fdnPreBuf.fill(0f); fdnPreW = 0
+        fdnSpecPreBuf.fill(0f); fdnSpecPreBufL.fill(0f); fdnSpecPreBufR.fill(0f); fdnSpecPreW = 0
+        fdnScaleBuf.fill(1f); fdnScaleW = 0; fdnAirLp = 0.0
+        vndBufL.fill(0f); vndBufR.fill(0f); vndW = 0
+        vndAirLpL = 0.0; vndAirLpR = 0.0; vndOutL = 0.0; vndOutR = 0.0; vndDirty = false
         rearShadowLpL = 0.0; rearShadowLpR = 0.0
         domeLpL = 0.0; domeLpR = 0.0
         domeElevLoL = 0.0; domeElevLoR = 0.0
@@ -505,7 +551,8 @@ class Spatial : DspStage {
         fdnW = 0
         fdnLp0 = 0.0; fdnLp1 = 0.0; fdnLp2 = 0.0; fdnLp3 = 0.0
         fdnLp4 = 0.0; fdnLp5 = 0.0; fdnLp6 = 0.0; fdnLp7 = 0.0
-        fdnDiffX1 = 0.0; fdnDiffY1 = 0.0; fdnModPhase = 0.0
+        fdnDiffX1 = 0.0; fdnDiffY1 = 0.0
+        fdnModSin = 0.0; fdnModCos = 1.0; fdnModRenormCnt = 0
         xtcLoBufL.fill(0f); xtcLoBufR.fill(0f); xtcLoLpL = 0.0; xtcLoLpR = 0.0
         curXtcTapLoFL = -1.0; curXtcTapLoFR = -1.0; xtcSplitLpState = 0.0
         xtcW = 0
@@ -526,7 +573,7 @@ class Spatial : DspStage {
         xtcOffAxisFade = 1.0
         bs2bLpState = 0.0; bs2bFadeSm = 0.0
         sceneResp = 0.0; respSideEnv = 0.0; respMidEnv = 1e-6
-        ambDriftPhase = 0.0; erDepthModSm = 1.0
+        ambDriftSin = 0.0; ambDriftCos = 1.0; ambDriftRenormCnt = 0; erDepthModSm = 1.0
         stageBloomSm = 0.0
         snapGeometryTaps()
     }
@@ -679,6 +726,86 @@ class Spatial : DspStage {
     internal fun sdTapL(idx: Int): Double = sdHL[idx].toDouble()
     internal fun sdTapR(idx: Int): Double = sdHR[idx].toDouble()
     internal fun isRoomXtcRegularizationActive(): Boolean = sdRoomRegActive
+    internal fun vndTapCount(): Int = 32
+    internal fun vndTapL(idx: Int): Int = vndTapL[idx]
+    internal fun vndTapR(idx: Int): Int = vndTapR[idx]
+    internal fun vndGainL(idx: Int): Double = vndGainL[idx]
+    internal fun vndGainR(idx: Int): Double = vndGainR[idx]
+
+    /** Builds 32 deterministic, collision-free, Walsh-orthogonal unit-energy velvet-noise taps over 2.5..26.0 ms. */
+    private fun buildVelvetNoiseTaps(fs: Double) {
+        val startSmp = fs * 0.0025
+        val cellSmp = (fs * 0.0235) / 32.0
+        val maxTap = vndMask - 2
+        var seedL = 0x5A17D3E1L
+        var seedR = 0x2C9F4B73L
+        var sumSqL = 0.0
+        var sumSqR = 0.0
+        for (i in 0 until 32) {
+            seedL = seedL * 6364136223846793005L + 1442695040888963407L
+            val uL = ((seedL ushr 33) and 0x7FFFFFFFL).toDouble() / 2147483648.0
+            seedR = seedR * 6364136223846793005L + 1442695040888963407L
+            val uR = ((seedR ushr 33) and 0x7FFFFFFFL).toDouble() / 2147483648.0
+            val tL = (startSmp + (i + 0.12 + 0.76 * uL) * cellSmp).toInt().coerceIn(2, maxTap)
+            var tR = (startSmp + (i + 0.12 + 0.76 * uR) * cellSmp).toInt().coerceIn(2, maxTap)
+            if (tR == tL) tR = if (tR + 3 <= maxTap) tR + 3 else tR - 3
+            val sL = if ((i and 1) == 0) 1.0 else -1.0
+            val sR = if (((i shr 1) and 1) == 0) 1.0 else -1.0
+            val gL = exp(-(tL / fs) / 0.014)
+            val gR = exp(-(tR / fs) / 0.014)
+            vndTapL[i] = tL
+            vndTapR[i] = tR
+            vndGainL[i] = sL * gL
+            vndGainR[i] = sR * gR
+            sumSqL += gL * gL
+            sumSqR += gR * gR
+        }
+        val invL = 1.0 / sqrt(sumSqL)
+        val invR = 1.0 / sqrt(sumSqR)
+        for (i in 0 until 32) {
+            vndGainL[i] *= invL
+            vndGainR[i] *= invR
+        }
+    }
+
+    /** Zero-alloc 32-tap orthogonal Velvet-Noise All-Pass convolution (4x unrolled, air-damped). */
+    private fun processVelvetNoiseDecorrelator(inL: Double, inR: Double, dynFdnAirA: Double) {
+        vndDirty = true
+        vndAirLpL += dynFdnAirA * (inL - vndAirLpL)
+        vndAirLpR += dynFdnAirA * (inR - vndAirLpR)
+        if (vndAirLpL > -1e-20 && vndAirLpL < 1e-20) vndAirLpL = 0.0
+        if (vndAirLpR > -1e-20 && vndAirLpR < 1e-20) vndAirLpR = 0.0
+        val w = vndW
+        val m = vndMask
+        val bL = vndBufL
+        val bR = vndBufR
+        bL[w] = vndAirLpL.toFloat()
+        bR[w] = vndAirLpR.toFloat()
+        val tL = vndTapL; val gL = vndGainL
+        val tR = vndTapR; val gR = vndGainR
+        var sL0 = 0.0; var sL1 = 0.0; var sR0 = 0.0; var sR1 = 0.0
+        var i = 0
+        while (i < 32) {
+            sL0 += gL[i] * bL[(w - tL[i]) and m] + gL[i + 1] * bL[(w - tL[i + 1]) and m]
+            sL1 += gL[i + 2] * bL[(w - tL[i + 2]) and m] + gL[i + 3] * bL[(w - tL[i + 3]) and m]
+            sR0 += gR[i] * bR[(w - tR[i]) and m] + gR[i + 1] * bR[(w - tR[i + 1]) and m]
+            sR1 += gR[i + 2] * bR[(w - tR[i + 2]) and m] + gR[i + 3] * bR[(w - tR[i + 3]) and m]
+            i += 4
+        }
+        vndW = (w + 1) and m
+        vndOutL = sL0 + sL1
+        vndOutR = sR0 + sR1
+    }
+
+    private fun clearVelvetNoiseStateIfDirty() {
+        if (vndDirty) {
+            vndBufL.fill(0f); vndBufR.fill(0f); vndW = 0
+            fdnSpecPreBufL.fill(0f); fdnSpecPreBufR.fill(0f)
+            vndAirLpL = 0.0; vndAirLpR = 0.0
+            vndOutL = 0.0; vndOutR = 0.0
+            vndDirty = false
+        }
+    }
 
     /**
      * Reuses the already-measured Room Auto-EQ bands to compute a per-frequency Tikhonov regularization
@@ -691,6 +818,11 @@ class Spatial : DspStage {
         leftBandsDb: List<Float>,
         rightBandsDb: List<Float>,
     ) {
+        if (roomXtcCacheValid && roomEqEnabled == lastRoomXtcEnabled &&
+            leftBandsDb === lastRoomXtcLeftRef && rightBandsDb === lastRoomXtcRightRef
+        ) {
+            return
+        }
         val cnt = if (leftBandsDb.size == 9) 9 else if (leftBandsDb.size == 5) 5 else 0
         if (!roomEqEnabled || cnt == 0) {
             if (sdRoomRegActive) {
@@ -698,6 +830,10 @@ class Spatial : DspStage {
                 sdRoomRegActive = false
                 sdRoomRegVersion++
             }
+            lastRoomXtcEnabled = roomEqEnabled
+            lastRoomXtcLeftRef = leftBandsDb
+            lastRoomXtcRightRef = rightBandsDb
+            roomXtcCacheValid = true
             return
         }
         val useR = if (rightBandsDb.size == cnt) rightBandsDb else leftBandsDb
@@ -724,6 +860,10 @@ class Spatial : DspStage {
         if (anyActive != sdRoomRegActive) changed = true
         sdRoomRegActive = anyActive
         if (changed) sdRoomRegVersion++
+        lastRoomXtcEnabled = roomEqEnabled
+        lastRoomXtcLeftRef = leftBandsDb
+        lastRoomXtcRightRef = rightBandsDb
+        roomXtcCacheValid = true
     }
 
     private fun evalRoomRegAtHz(
@@ -1305,6 +1445,7 @@ class Spatial : DspStage {
                 fdnLp0 *= 0.96; fdnLp1 *= 0.96; fdnLp2 *= 0.96; fdnLp3 *= 0.96
                 fdnLp4 *= 0.96; fdnLp5 *= 0.96; fdnLp6 *= 0.96; fdnLp7 *= 0.96
                 fdnDiffX1 *= 0.96; fdnDiffY1 *= 0.96
+                clearVelvetNoiseStateIfDirty()
             }
             rL = earlyRefL * sfxErMul * effRoomMix * dlgPriorityMul
             rR = earlyRefR * sfxErMul * effRoomMix * dlgPriorityMul
@@ -1313,9 +1454,14 @@ class Spatial : DspStage {
 
         // Ultra-slow 0.035 Hz (+/-3%) organic ambience drift on diffuse stereo field only (0.0 on mono & V66/CURRENT)
         if (isNextOrCustom) {
-            ambDriftPhase += ambDriftInc
-            if (ambDriftPhase >= 2.0 * PI) ambDriftPhase -= 2.0 * PI
-            val driftAmt = l5.AMB_DRIFT_DEPTH * sin(ambDriftPhase) * sidePresent
+            val nAmbS = ambDriftSin * ambDriftCosInc + ambDriftCos * ambDriftSinInc
+            val nAmbC = ambDriftCos * ambDriftCosInc - ambDriftSin * ambDriftSinInc
+            ambDriftSin = nAmbS; ambDriftCos = nAmbC
+            if ((++ambDriftRenormCnt and 4095) == 0) {
+                val invR = 1.0 / hypot(ambDriftCos, ambDriftSin)
+                ambDriftCos *= invR; ambDriftSin *= invR
+            }
+            val driftAmt = l5.AMB_DRIFT_DEPTH * ambDriftSin * sidePresent
             rL *= (1.0 + driftAmt)
             rR *= (1.0 - driftAmt)
             fdnSigL *= (1.0 + driftAmt)
@@ -1552,6 +1698,8 @@ class Spatial : DspStage {
         }
         val dryFdnIn: Double
         val specFdnIn: Double
+        var specFdnInL = 0.0
+        var specFdnInR = 0.0
         val olaDelay = frame.stftOlaDelaySamples.coerceIn(0, fdnScaleMask)
         if (spkNext && (frame.stemAmbMaskDiffuse > 0.05 || frame.stemAmb > 0.05 || frame.stemMusic > 0.20)) {
             val fdnSpecBlend = (0.92 * smoothStep(0.08, 0.36, max(max(frame.stemAmb, frame.stemAmbDiffSimult), 0.70 * frame.stemMusic * (1.0 - 0.85 * frame.stemVoice)))).coerceIn(0.0, 0.92)
@@ -1564,9 +1712,12 @@ class Spatial : DspStage {
                 dryFdnIn = ((sideOut + surDiff) * (1.0 - fdnSpecBlend) + surDiff * fdnSpecBlend) * commonScale
                 specFdnIn = 0.0
             } else {
-                // Align 21.3 ms STFT OLA stemAmbAudio & its gating envelope with 22.0 ms fdnPreTap (zero comb echo)
+                // Align 21.3 ms STFT OLA stemAmbAudio & true stereo L/R DirAC ambience with 22.0 ms fdnPreTap
                 dryFdnIn = (sideOut + surDiff) * (1.0 - fdnSpecBlend) * commonScale
-                specFdnIn = frame.stemAmbAudio * fdnSpecBlend * delayedScale
+                val specScale = fdnSpecBlend * delayedScale
+                specFdnIn = frame.stemAmbAudio * specScale
+                specFdnInL = frame.stemAmbAudioL * specScale
+                specFdnInR = frame.stemAmbAudioR * specScale
             }
         } else {
             val commonScale = trLockF * cohDiffuseF
@@ -1577,9 +1728,20 @@ class Spatial : DspStage {
         fdnScaleW = (fdnScaleW + 1) and fdnScaleMask
         fdnPreBuf[fdnPreW] = dryFdnIn.toFloat()
         fdnSpecPreBuf[fdnSpecPreW] = specFdnIn.toFloat()
+        val useVnd = spkNext && !frame.hasDiscreteMultichannel
         val specResidualTap = (fdnPreTap - olaDelay).coerceIn(0, fdnSpecPreMask)
-        val preDelayed = fdnPreBuf[(fdnPreW - fdnPreTap) and fdnPreMask].toDouble() +
+        val dryPreDelayed = fdnPreBuf[(fdnPreW - fdnPreTap) and fdnPreMask].toDouble()
+        val preDelayed = dryPreDelayed +
             fdnSpecPreBuf[(fdnSpecPreW - specResidualTap) and fdnSpecPreMask].toDouble()
+        var vndPreL = 0.0
+        var vndPreR = 0.0
+        if (useVnd) {
+            fdnSpecPreBufL[fdnSpecPreW] = specFdnInL.toFloat()
+            fdnSpecPreBufR[fdnSpecPreW] = specFdnInR.toFloat()
+            val specIdx = (fdnSpecPreW - specResidualTap) and fdnSpecPreMask
+            vndPreL = dryPreDelayed + fdnSpecPreBufL[specIdx].toDouble()
+            vndPreR = -dryPreDelayed + fdnSpecPreBufR[specIdx].toDouble()
+        }
         fdnPreW = (fdnPreW + 1) and fdnPreMask
         fdnSpecPreW = (fdnSpecPreW + 1) and fdnSpecPreMask
         val fdnAirOpen = (0.45 + 0.55 * max(frame.sceneCrescendo, effMusicBloom) -
@@ -1591,10 +1753,20 @@ class Spatial : DspStage {
         if (diffY > -1e-20 && diffY < 1e-20) diffY = 0.0
         fdnDiffX1 = fdnAirLp
         fdnDiffY1 = diffY
+        if (useVnd) {
+            processVelvetNoiseDecorrelator(vndPreL, vndPreR, dynFdnAirA)
+        } else {
+            clearVelvetNoiseStateIfDirty()
+        }
 
-        fdnModPhase += fdnModInc
-        if (fdnModPhase >= 2.0 * PI) fdnModPhase -= 2.0 * PI
-        val modOff = sin(fdnModPhase) * fdnModDepthSamples
+        val nFdnS = fdnModSin * fdnModCosInc + fdnModCos * fdnModSinInc
+        val nFdnC = fdnModCos * fdnModCosInc - fdnModSin * fdnModSinInc
+        fdnModSin = nFdnS; fdnModCos = nFdnC
+        if ((++fdnModRenormCnt and 4095) == 0) {
+            val invR = 1.0 / hypot(fdnModCos, fdnModSin)
+            fdnModCos *= invR; fdnModSin *= invR
+        }
+        val modOff = fdnModSin * fdnModDepthSamples
 
         val d0 = fdnBuf0[(fdnW - fdnD0) and fdnMask].toDouble()
         val d1 = fdnBuf1[(fdnW - fdnD1) and fdnMask].toDouble()
@@ -1645,8 +1817,20 @@ class Spatial : DspStage {
         val ambVocSoftGate = 1.0 - 0.52 * smoothStep(0.28, 0.72, max(voicePure, vocGate))
         val ambFdnMul = (1.0 + l10.AMB_FDN_ROUTE_BOOST * ambDiffEff) * ambVocSoftGate
         val fdnDryVocKeep = 1.0 - 0.68 * smoothStep(0.32, 0.72, voicePure)
-        tmpFdnL = 0.52 * fdnDryVocKeep * (fdnLp0 + fdnLp2 + fdnLp4 + fdnLp6) * ambFdnMul
-        tmpFdnR = 0.52 * fdnDryVocKeep * (fdnLp1 + fdnLp3 + fdnLp5 + fdnLp7) * ambFdnMul
+        val fdnRawL = 0.52 * fdnDryVocKeep * (fdnLp0 + fdnLp2 + fdnLp4 + fdnLp6) * ambFdnMul
+        val fdnRawR = 0.52 * fdnDryVocKeep * (fdnLp1 + fdnLp3 + fdnLp5 + fdnLp7) * ambFdnMul
+        if (useVnd) {
+            val vndShare = (0.35 + 0.35 * smoothStep(0.15, 0.55, max(frame.stemAmb, frame.stemAmbDiffSimult)) +
+                0.15 * smoothStep(0.20, 0.55, vocGate) - 0.25 * frame.stageBloom).coerceIn(0.25, 0.72)
+            val wVnd = sqrt(vndShare)
+            val wFdn = sqrt(1.0 - vndShare)
+            val vndScale = 0.95 * ambFdnMul * fdnDryVocKeep
+            tmpFdnL = wFdn * fdnRawL + wVnd * vndOutL * vndScale
+            tmpFdnR = wFdn * fdnRawR + wVnd * vndOutR * vndScale
+        } else {
+            tmpFdnL = fdnRawL
+            tmpFdnR = fdnRawR
+        }
     }
 
     /**
@@ -1789,35 +1973,79 @@ class Spatial : DspStage {
             val sw = sdW
             val sm = sdMask
             val sk = sdK
-            sdBuf[sw] = sideForXtc.toFloat()
-            var convL = 0.0
-            var convR = 0.0
+            val buf = sdBuf
+            val fSide = sideForXtc.toFloat()
+            buf[sw] = fSide
+            buf[sw + sk] = fSide
+            val base = sw + sk
+            val hL = sdHL
+            var convL: Double
+            var convR: Double
             if (sdSym) {
-                for (k in 0 until sk) {
-                    convL += sdHL[k] * sdBuf[(sw - k) and sm]
+                var c0 = 0.0; var c1 = 0.0; var c2 = 0.0; var c3 = 0.0
+                var k = 0
+                while (k < sk) {
+                    val b = base - k
+                    c0 += hL[k] * buf[b]
+                    c1 += hL[k + 1] * buf[b - 1]
+                    c2 += hL[k + 2] * buf[b - 2]
+                    c3 += hL[k + 3] * buf[b - 3]
+                    k += 4
                 }
+                convL = (c0 + c1) + (c2 + c3)
                 convR = convL
             } else {
-                for (k in 0 until sk) {
-                    val v = sdBuf[(sw - k) and sm].toDouble()
-                    convL += sdHL[k] * v
-                    convR += sdHR[k] * v
+                val hR = sdHR
+                var cL0 = 0.0; var cL1 = 0.0
+                var cR0 = 0.0; var cR1 = 0.0
+                var k = 0
+                while (k < sk) {
+                    val b = base - k
+                    val v0 = buf[b].toDouble(); val v1 = buf[b - 1].toDouble()
+                    val v2 = buf[b - 2].toDouble(); val v3 = buf[b - 3].toDouble()
+                    cL0 += hL[k] * v0 + hL[k + 1] * v1
+                    cL1 += hL[k + 2] * v2 + hL[k + 3] * v3
+                    cR0 += hR[k] * v0 + hR[k + 1] * v1
+                    cR1 += hR[k + 2] * v2 + hR[k + 3] * v3
+                    k += 4
                 }
+                convL = cL0 + cL1
+                convR = cR0 + cR1
             }
             if (sdXfadePos < sdXfadeLen) {
-                var prevL = 0.0
-                var prevR = 0.0
+                val hLP = sdHLPrev
+                var prevL: Double
+                var prevR: Double
                 if (sdPrevSym) {
-                    for (k in 0 until sk) {
-                        prevL += sdHLPrev[k] * sdBuf[(sw - k) and sm]
+                    var p0 = 0.0; var p1 = 0.0; var p2 = 0.0; var p3 = 0.0
+                    var k = 0
+                    while (k < sk) {
+                        val b = base - k
+                        p0 += hLP[k] * buf[b]
+                        p1 += hLP[k + 1] * buf[b - 1]
+                        p2 += hLP[k + 2] * buf[b - 2]
+                        p3 += hLP[k + 3] * buf[b - 3]
+                        k += 4
                     }
+                    prevL = (p0 + p1) + (p2 + p3)
                     prevR = prevL
                 } else {
-                    for (k in 0 until sk) {
-                        val v = sdBuf[(sw - k) and sm].toDouble()
-                        prevL += sdHLPrev[k] * v
-                        prevR += sdHRPrev[k] * v
+                    val hRP = sdHRPrev
+                    var pL0 = 0.0; var pL1 = 0.0
+                    var pR0 = 0.0; var pR1 = 0.0
+                    var k = 0
+                    while (k < sk) {
+                        val b = base - k
+                        val v0 = buf[b].toDouble(); val v1 = buf[b - 1].toDouble()
+                        val v2 = buf[b - 2].toDouble(); val v3 = buf[b - 3].toDouble()
+                        pL0 += hLP[k] * v0 + hLP[k + 1] * v1
+                        pL1 += hLP[k + 2] * v2 + hLP[k + 3] * v3
+                        pR0 += hRP[k] * v0 + hRP[k + 1] * v1
+                        pR1 += hRP[k + 2] * v2 + hRP[k + 3] * v3
+                        k += 4
                     }
+                    prevL = pL0 + pL1
+                    prevR = pR0 + pR1
                 }
                 val xf = sdXfadePos.toDouble() / sdXfadeLen.toDouble()
                 convL = prevL + xf * (convL - prevL)
@@ -1831,9 +2059,15 @@ class Spatial : DspStage {
             val musicXtcEase = 1.0 - DspTuning.L9_MusicPure.XTC_HI_EASE * frame.musicPureScore
             val hiFade = sdXtcHiFadeSm * xtcOffAxisFade * musicXtcEase
             val sfxCrackBoost = 1.0 + 0.38 * sfxEff * (0.60 + 0.40 * frame.stemSfxCrack)
-            val sdDrive = (effXtcMix * 1.45).coerceAtMost(1.0) * sdVocScale * xtcOffAxisFade * (1.0 + 0.14 * sfxBodyPure)
+            // Bond #1 Hybrid XTC: relax dipole slightly on pure diffuse ambience, focus subtly on coherent lateral SFX
+            val pureDiffEase = 1.0 - 0.18 * smoothStep(0.35, 0.65, frame.stemAmb) *
+                (1.0 - smoothStep(0.15, 0.30, frame.stftCohObj)) *
+                (1.0 - smoothStep(0.05, 0.15, sfxEff))
+            val cohSfxLift = 1.0 + 0.08 * smoothStep(0.20, 0.55, sfxEff) * smoothStep(0.35, 0.70, frame.stftCohObj)
+            val sdDrive = (effXtcMix * 1.45).coerceAtMost(1.0) * sdVocScale * xtcOffAxisFade *
+                (1.0 + 0.14 * sfxBodyPure) * pureDiffEase * cohSfxLift
 
-            // Clean HF presence relay (2.0-5.5 kHz, zero comb dip)
+            // Clean HF ILD presence relay (2.0-5.5 kHz, zero comb dip, tempered gain + DirAC azimuth micro-steering)
             xtcPresHpLp1 += xtcPresHpA * (sideForXtc - xtcPresHpLp1)
             val hp1 = sideForXtc - xtcPresHpLp1
             xtcPresHpLp2 += xtcPresHpA * (hp1 - xtcPresHpLp2)
@@ -1842,12 +2076,13 @@ class Spatial : DspStage {
             xtcPresAirLp2 += xtcPresAirA * (xtcPresAirLp1 - xtcPresAirLp2)
             val hiHeadScale = if (hasExplicitHx) 1.0 + 0.65 * smoothStep(0.03, 0.14, abs(hxRaw)) else 1.0
             val sysCompatHiProjMul = if (frame.systemDspCompat) 0.40 else 1.0
-            val hiProj = 1.55 * sysCompatHiProjMul * hiHeadScale * effXtcMix * sfxCrackBoost * sdVocScale * hiFade * xtcPresAirLp2
+            val hiProj = 1.55 * sysCompatHiProjMul * hiHeadScale * effXtcMix * sfxCrackBoost * sdVocScale * hiFade * pureDiffEase * xtcPresAirLp2
+            val azSteer = (frame.stftObjAzimuth * 0.16 * (1.0 - vocGate)).coerceIn(-0.16, 0.16)
 
             val ildMulL = if (!hasExplicitHx && abs(frame.xtcIldL - frame.xtcIldR) > 0.01) frame.xtcIldL else 1.0
             val ildMulR = if (!hasExplicitHx && abs(frame.xtcIldL - frame.xtcIldR) > 0.01) frame.xtcIldR else 1.0
-            val rawXtcL = sdDrive * convL * ildMulL + hiProj * frame.xtcIldHiL
-            val rawXtcR = -sdDrive * convR * ildMulR - hiProj * frame.xtcIldHiR
+            val rawXtcL = sdDrive * convL * ildMulL + hiProj * frame.xtcIldHiL * (1.0 + azSteer)
+            val rawXtcR = -sdDrive * convR * ildMulR - hiProj * frame.xtcIldHiR * (1.0 - azSteer)
             val xtcPeak = max(abs(rawXtcL), abs(rawXtcR))
             if (xtcPeak > 1e-12) {
                 val satScale = (l5.XTC_OUT_SAT_KNEE * tanh(xtcPeak / l5.XTC_OUT_SAT_KNEE)) / xtcPeak
@@ -1860,6 +2095,7 @@ class Spatial : DspStage {
         } else {
             if (sdActiveDirty) {
                 sdBuf[sdW] = 0f
+                sdBuf[sdW + sdK] = 0f
                 sdW = (sdW + 1) and sdMask
             }
             xtcPresHpLp1 *= 0.98; xtcPresHpLp2 *= 0.98

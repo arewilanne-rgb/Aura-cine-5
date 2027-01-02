@@ -417,6 +417,12 @@ fun AuraBrowserScreen(
         }
     }
 
+    LaunchedEffect(uiState.telemetry.latencyMs, isNativeOfflineActive) {
+        if (!isNativeOfflineActive) {
+            liveHeadTracker.updateAudioLatencyMs(uiState.telemetry.latencyMs?.toFloat() ?: 62.5f)
+        }
+    }
+
     DisposableEffect(liveHeadTracker) {
         onDispose {
             liveHeadTracker.stop()
@@ -758,6 +764,7 @@ fun AuraBrowserScreen(
                 onSaveProgress = viewModel::updateLocalVideoProgress,
                 onTelemetryUpdate = viewModel::onNativePlayerTelemetry,
                 onTelemetrySnapshot = viewModel::onNativeTelemetrySnapshot,
+                onAudioLatencyChanged = liveHeadTracker::updateAudioLatencyMs,
                 onBack = viewModel::closeLocalVideo,
             )
         }

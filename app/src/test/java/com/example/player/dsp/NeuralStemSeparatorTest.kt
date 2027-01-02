@@ -961,4 +961,65 @@ class NeuralStemSeparatorTest {
         }
         return out
     }
+
+    @Test
+    fun nativeDspCpuBenchmark3s4StemCinema() {
+        val frames = (fs * 3.0).toInt()
+        val voice = genPureVoice(frames, gain = 0.20)
+        val sfx = genPureSfx(frames, gain = 0.26)
+        val music = genPureMusic(frames, gain = 0.17)
+        val amb = genPureAmbienceRain(frames, gain = 0.11)
+        val scene = FloatArray(frames * 2)
+        for (i in 0 until frames) {
+            val t = i / fs
+            val impactMod = 0.65 + 0.55 * max(0.0, sin(2.0 * PI * 1.25 * t))
+            val musicMod = 0.75 + 0.35 * sin(2.0 * PI * 0.55 * t)
+            val voiceMod = 0.70 + 0.45 * max(0.0, sin(2.0 * PI * 0.85 * t + 0.4))
+            val l = voice[i * 2] * voiceMod * 0.92 + sfx[i * 2] * impactMod + music[i * 2] * musicMod + amb[i * 2]
+            val r = voice[i * 2 + 1] * voiceMod * 1.08 + sfx[i * 2 + 1] * impactMod + music[i * 2 + 1] * musicMod + amb[i * 2 + 1]
+            scene[i * 2] = l.coerceIn(-0.96, 0.96).toFloat()
+            scene[i * 2 + 1] = r.coerceIn(-0.96, 0.96).toFloat()
+        }
+
+        val cfgNoAb = AuraNativeDspProcessor.DspConfig(
+            calMode = AuraCalMode.NEXT,
+            immersion = 0.80f,
+            room = 0.70f,
+            voice = 0.65f,
+            abMatchEnabled = false,
+            sceneRespiration = AuraSceneRespiration.NATURAL,
+            isExternalOutput = false,
+            isLandscape = true,
+        )
+        val cfgAb = cfgNoAb.copy(abMatchEnabled = true)
+
+        // JIT warm-up (3 full passes per mode for full C2 stabilization)
+        repeat(3) {
+            runProcessor(cfgNoAb, scene)
+            runProcessor(cfgAb, scene)
+        }
+
+        fun measureMedianMs(cfg: AuraNativeDspProcessor.DspConfig): Double {
+            val runs = DoubleArray(3)
+            for (r in 0 until 3) {
+                val t0 = System.nanoTime()
+                runProcessor(cfg, scene)
+                runs[r] = (System.nanoTime() - t0) / 1_000_000.0
+            }
+            runs.sort()
+            return runs[1]
+        }
+
+        val msNoAb = measureMedianMs(cfgNoAb)
+        val msAb = measureMedianMs(cfgAb)
+        val audioMs = (frames / fs) * 1000.0
+        val rtNoAb = (msNoAb / audioMs) * 100.0
+        val rtAb = (msAb / audioMs) * 100.0
+        println(
+            "CPU_BENCH_3S_4STEM: abOff=${"%.1f".format(msNoAb)}ms (${"%.2f".format(rtNoAb)}% RT) | " +
+                "abOn=${"%.1f".format(msAb)}ms (${"%.2f".format(rtAb)}% RT)",
+        )
+        assertTrue("3.0s 4-stem NEXT (abOff) must stay within CPU budget (got ${"%.2f".format(rtNoAb)}% RT)", rtNoAb < 25.0)
+        assertTrue("3.0s 4-stem NEXT (abOn) must stay within CPU budget (got ${"%.2f".format(rtAb)}% RT)", rtAb < 25.0)
+    }
 }

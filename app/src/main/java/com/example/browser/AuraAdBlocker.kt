@@ -262,28 +262,27 @@ object AuraAdBlocker {
         "syndication.realsrv.com",
     )
 
-    private val AD_HOST_PREFIXES = listOf(
-        "ads.",
-        "ad.",
-        "adserver.",
-        "adservice.",
-        "adsystem.",
-        "adtrack.",
-        "analytics.",
-        "pubads.",
-        "pagead.",
-        "pagead2.",
-        "popunder.",
-        "popups.",
-        "popup.",
-        "vast.",
-        "banners.",
-        "trk.",
-        "track.",
-        "click.",
-        "clicks.",
-        "clk.",
-        "go.ad",
+    private val AD_FIRST_LABELS: Set<String> = hashSetOf(
+        "ads",
+        "ad",
+        "adserver",
+        "adservice",
+        "adsystem",
+        "adtrack",
+        "analytics",
+        "pubads",
+        "pagead",
+        "pagead2",
+        "popunder",
+        "popups",
+        "popup",
+        "vast",
+        "banners",
+        "trk",
+        "track",
+        "click",
+        "clicks",
+        "clk",
     )
 
     private val AD_PATH_TOKENS = listOf(
@@ -396,8 +395,12 @@ object AuraAdBlocker {
             dotIndex = host.indexOf('.', dotIndex + 1)
         }
 
-        // Known dedicated ad/tracker subdomains (never matching root video portals)
-        if (AD_HOST_PREFIXES.any { host.startsWith(it) }) {
+        // Known dedicated ad/tracker subdomains in O(1) (never matching root video portals)
+        val firstDot = host.indexOf('.')
+        if (firstDot > 0 && AD_FIRST_LABELS.contains(host.substring(0, firstDot))) {
+            return true
+        }
+        if (host.startsWith("go.ad")) {
             return true
         }
         return false

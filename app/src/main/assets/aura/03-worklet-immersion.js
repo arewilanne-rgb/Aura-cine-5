@@ -801,9 +801,9 @@ let wc=TraverseeImmersionWorklet._nsCache;
 if(!wc){
 const decB64=s=>{const lut=new Int8Array(128).fill(-1);const alpha="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";for(let i=0;i<64;i++)lut[alpha.charCodeAt(i)]=i;let pad=0;if(s.endsWith("=="))pad=2;else if(s.endsWith("="))pad=1;const out=new Uint8Array(((s.length*3)>>2)-pad);let p=0;for(let i=0;i<s.length;i+=4){const a=lut[s.charCodeAt(i)],b=lut[s.charCodeAt(i+1)],c=lut[s.charCodeAt(i+2)],d=lut[s.charCodeAt(i+3)];const v=(a<<18)|(b<<12)|((c<0?0:c)<<6)|(d<0?0:d);if(p<out.length)out[p++]=(v>>16)&255;if(p<out.length)out[p++]=(v>>8)&255;if(p<out.length)out[p++]=v&255;}return out;};
 const rawW=decB64(M.wB64),rawB=decB64(M.bB64),sc=M.scales,bSc=M.biasScale;
-let wOff=0;const takeW=(cnt,si)=>{const s=sc[si],arr=new Float32Array(cnt);for(let i=0;i<cnt;i++){const u=rawW[wOff+i];arr[i]=(u>127?u-256:u)*s;}wOff+=cnt;return arr;};
+let wOff=0;const takeWT=(inR,outC,si)=>{const s=sc[si],arr=new Float32Array(inR*outC);for(let r=0;r<inR;r++){const base=wOff+r*outC;for(let c=0;c<outC;c++){const u=rawW[base+c];arr[c*inR+r]=(u>127?u-256:u)*s;}}wOff+=inR*outC;return arr;};
 let bOff=0;const takeB=cnt=>{const arr=new Float32Array(cnt);for(let i=0;i<cnt;i++){let u=rawB[bOff]|(rawB[bOff+1]<<8);if(u>32767)u-=65536;arr[i]=u*bSc;bOff+=2;}return arr;};
-wc={wIn:takeW(inD*hd,0),wZ:takeW(hd*hd,1),uZ:takeW(hd*hd,2),wR:takeW(hd*hd,3),uR:takeW(hd*hd,4),wN:takeW(hd*hd,5),uN:takeW(hd*hd,6),wOut:takeW(hd*outD,7),bIn:takeB(hd),bZ:takeB(hd),bR:takeB(hd),bN:takeB(hd),bOut:takeB(outD)};
+wc={wIn:takeWT(inD,hd,0),wZ:takeWT(hd,hd,1),uZ:takeWT(hd,hd,2),wR:takeWT(hd,hd,3),uR:takeWT(hd,hd,4),wN:takeWT(hd,hd,5),uN:takeWT(hd,hd,6),wOut:takeWT(hd,outD,7),bIn:takeB(hd),bZ:takeB(hd),bR:takeB(hd),bN:takeB(hd),bOut:takeB(outD)};
 TraverseeImmersionWorklet._nsCache=wc;
 }
 this.nsWin=wc.wIn;this.nsWz=wc.wZ;this.nsUz=wc.uZ;this.nsWr=wc.wR;this.nsUr=wc.uR;this.nsWn=wc.wN;this.nsUn=wc.uN;this.nsWout=wc.wOut;
@@ -917,14 +917,14 @@ const hasPrev=this.nsHasPrev;
 if(!hasPrev){this.nsEnvFast=nsRms;this.nsEnvSlow=nsRms;for(let b=0;b<B;b++){const sh=(bE[b]+1e-18)/nsTotE;bFE[b]=sh;bSE[b]=sh;}}
 else{this.nsEnvFast+=this.aNsEnvF*(nsRms-this.nsEnvFast);this.nsEnvSlow+=this.aNsEnvS*(nsRms-this.nsEnvSlow);}
 const aBF=this.aNsBF,aBS=this.aNsBS;
-let geoLog=0,activeBroad=0;const invLn10=.4342944819032518;
+let geoLog=0,activeBroad=0;const invLn10=.4342944819032518,logTot=Math.log(nsTotE);
 for(let b=0;b<B;b++){
-const eb=bE[b],share=(eb+1e-18)/nsTotE;
+const eb=bE[b],ebSafe=eb+1e-18,share=ebSafe/nsTotE,logEb=Math.log(ebSafe);
 if(isBroad[b]&&share>.008)activeBroad++;
-let ls=(Math.log(share)*invLn10+3)/3;ls=ls<0?0:ls>1?1:ls;
-let coh=bIn[b]/(eb+1e-18);coh=coh<-1?-1:coh>1?1:coh;
+let ls=((logEb-logTot)*invLn10+3)/3;ls=ls<0?0:ls>1?1:ls;
+let coh=bIn[b]/ebSafe;coh=coh<-1?-1:coh>1?1:coh;
 let flux=0;if(hasPrev){const df=(eb-pE[b])/(eb+pE[b]+1e-18);flux=df>0?(df*2>1?1:df*2):0;}
-let pan=bPan[b]/(eb+1e-18);pan=pan<0?0:pan>1?1:pan;
+let pan=bPan[b]/ebSafe;pan=pan<0?0:pan>1?1:pan;
 const cntB=bCnt[b],meanB=bSum[b]/(cntB>0?cntB:1)+1e-20;
 const p2mB=cntB>=2?(bPk[b]/meanB):1.0;
 const normPeak=(p2mB-1.0)/Math.max(1.0,Math.min(cntB,6.0)-1.0);
@@ -932,7 +932,7 @@ const tone=this.ss(0.12,0.85,normPeak);
 if(hasPrev){bFE[b]+=aBF*(share-bFE[b]);bSE[b]+=aBS*(share-bSE[b]);}
 let modB=((bFE[b]-bSE[b])/(bFE[b]+bSE[b]+1e-6))*2.5;modB=modB<-1?-1:modB>1?1:modB;
 const fi=b*6;feat[fi]=ls;feat[fi+1]=coh;feat[fi+2]=flux;feat[fi+3]=pan;feat[fi+4]=tone;feat[fi+5]=modB;
-pE[b]=eb;geoLog+=Math.log(eb+1e-18);
+pE[b]=eb;geoLog+=logEb;
 }
 this.nsHasPrev=true;
 const arithMean=nsTotE/B,geomMean=Math.exp(geoLog/B);
@@ -947,18 +947,47 @@ const trC=Math.max(0,Math.min(1,(this.nsEnvFast/(this.nsEnvSlow+1e-5)-1.05)/1.4)
 const gOff=B*6;
 feat[gOff]=harm;feat[gOff+1]=Math.max(0,Math.min(1,syllMod));feat[gOff+2]=flat;feat[gOff+3]=panA;feat[gOff+4]=diffR;feat[gOff+5]=subR;feat[gOff+6]=hfR;feat[gOff+7]=trC;
 const wIn=this.nsWin,bInW=this.nsBin,wZ=this.nsWz,uZ=this.nsUz,bZ=this.nsBz,wR=this.nsWr,uR=this.nsUr,bR=this.nsBr,wN=this.nsWn,uN=this.nsUn,bN=this.nsBn,wOut=this.nsWout,bOut=this.nsBout;
-const inD=this.nsInDim,hd=this.nsHidDim,outD=this.nsOutDim,x1=this.nsX1,zG=this.nsZ,rG=this.nsR,rh=this.nsRh,hS=this.nsH,lg=this.nsLogits,mk=this.nsMasks;
-for(let c=0;c<hd;c++)x1[c]=bInW[c];
-for(let r=0;r<inD;r++){const fv=feat[r];if(fv===0)continue;const row=r*hd;for(let c=0;c<hd;c++)x1[c]+=fv*wIn[row+c];}
-for(let c=0;c<hd;c++)x1[c]=Math.tanh(x1[c]);
-for(let c=0;c<hd;c++){zG[c]=bZ[c];rG[c]=bR[c];}
-for(let r=0;r<hd;r++){const xv=x1[r],hv=hS[r],row=r*hd;if(xv===0&&hv===0)continue;for(let c=0;c<hd;c++){const k=row+c;zG[c]+=xv*wZ[k]+hv*uZ[k];rG[c]+=xv*wR[k]+hv*uR[k];}}
-for(let c=0;c<hd;c++){const zg=1/(1+Math.exp(-zG[c])),rg=1/(1+Math.exp(-rG[c]));zG[c]=zg;rG[c]=rg;rh[c]=rg*hS[c];}
-for(let c=0;c<hd;c++)lg[c]=bN[c];
-for(let r=0;r<hd;r++){const xv=x1[r],rv=rh[r],row=r*hd;if(xv===0&&rv===0)continue;for(let c=0;c<hd;c++){const k=row+c;lg[c]+=xv*wN[k]+rv*uN[k];}}
-for(let c=0;c<hd;c++){const nc=Math.tanh(lg[c]),zg=zG[c];hS[c]=(1-zg)*hS[c]+zg*nc;}
-for(let c=0;c<outD;c++)lg[c]=bOut[c];
-for(let r=0;r<hd;r++){const hv=hS[r];if(hv===0)continue;const row=r*outD;for(let c=0;c<outD;c++)lg[c]+=hv*wOut[row+c];}
+const inD=this.nsInDim,hd=this.nsHidDim,outD=this.nsOutDim,x1=this.nsX1,zG=this.nsZ,rh=this.nsRh,hS=this.nsH,lg=this.nsLogits,mk=this.nsMasks;
+const inD4=inD&~3,hd4=hd&~3;
+for(let c=0;c<hd;c++){
+let s0=bInW[c],s1=0,s2=0,s3=0,row=c*inD,r=0;
+for(;r<inD4;r+=4){s0+=feat[r]*wIn[row+r];s1+=feat[r+1]*wIn[row+r+1];s2+=feat[r+2]*wIn[row+r+2];s3+=feat[r+3]*wIn[row+r+3];}
+for(;r<inD;r++)s0+=feat[r]*wIn[row+r];
+x1[c]=Math.tanh(s0+s1+s2+s3);
+}
+for(let c=0;c<hd;c++){
+let sz0=bZ[c],sz1=0,sr0=bR[c],sr1=0,row=c*hd,r=0;
+for(;r<hd4;r+=4){
+const x0=x1[r],h0=hS[r],x1v=x1[r+1],h1=hS[r+1],x2=x1[r+2],h2=hS[r+2],x3=x1[r+3],h3=hS[r+3];
+const k0=row+r,k1=k0+1,k2=k0+2,k3=k0+3;
+sz0+=x0*wZ[k0]+h0*uZ[k0]+x1v*wZ[k1]+h1*uZ[k1];
+sz1+=x2*wZ[k2]+h2*uZ[k2]+x3*wZ[k3]+h3*uZ[k3];
+sr0+=x0*wR[k0]+h0*uR[k0]+x1v*wR[k1]+h1*uR[k1];
+sr1+=x2*wR[k2]+h2*uR[k2]+x3*wR[k3]+h3*uR[k3];
+}
+for(;r<hd;r++){const k=row+r,xv=x1[r],hv=hS[r];sz0+=xv*wZ[k]+hv*uZ[k];sr0+=xv*wR[k]+hv*uR[k];}
+const zg=1/(1+Math.exp(-(sz0+sz1))),rg=1/(1+Math.exp(-(sr0+sr1)));
+zG[c]=zg;rh[c]=rg*hS[c];
+}
+for(let c=0;c<hd;c++){
+let sn0=bN[c],sn1=0,sn2=0,sn3=0,row=c*hd,r=0;
+for(;r<hd4;r+=4){
+const k0=row+r,k1=k0+1,k2=k0+2,k3=k0+3;
+sn0+=x1[r]*wN[k0]+rh[r]*uN[k0];
+sn1+=x1[r+1]*wN[k1]+rh[r+1]*uN[k1];
+sn2+=x1[r+2]*wN[k2]+rh[r+2]*uN[k2];
+sn3+=x1[r+3]*wN[k3]+rh[r+3]*uN[k3];
+}
+for(;r<hd;r++){const k=row+r;sn0+=x1[r]*wN[k]+rh[r]*uN[k];}
+const nc=Math.tanh(sn0+sn1+sn2+sn3),zg=zG[c];
+hS[c]=(1-zg)*hS[c]+zg*nc;
+}
+for(let c=0;c<outD;c++){
+let so0=bOut[c],so1=0,so2=0,so3=0,row=c*hd,r=0;
+for(;r<hd4;r+=4){so0+=hS[r]*wOut[row+r];so1+=hS[r+1]*wOut[row+r+1];so2+=hS[r+2]*wOut[row+r+2];so3+=hS[r+3]*wOut[row+r+3];}
+for(;r<hd;r++)so0+=hS[r]*wOut[row+r];
+lg[c]=so0+so1+so2+so3;
+}
 const bV=this.nsBandV,bX=this.nsBandX,bM=this.nsBandM,bA=this.nsBandA;
 const aVA=this.aNsVocAtk,aXA=this.aNsSfxAtk,aMA=this.aNsMusAtk,aAA=this.aNsAmbAtk,aPR=this.aNsPostRel,aBR=this.aNsBandRel;
 const fg=this.ss(.0020,.0079,nsRms);
@@ -2590,7 +2619,7 @@ neuralCleanBassSig=cbGain*((cbFundG*cbFund+cbFundExtra)+cbH2G*harmClean+cbHarmBo
 }else{this.bq(62,0);}
 }
 let vpH4Sig=0;
-if(spkNextP&&!this.heritage&&this.subS>1e-4&&this.stemVoice<.30&&(this.dlgConf||0)<.35){
+if(spkNextP&&!this.heritage&&this.subS>1e-4&&this.stemVoice<.30&&(this.dlgConf||0)<.35&&(this.excEnv>.0015||(lowM<0?-lowM:lowM)>.003)){
 const s8h=this._s8u,lc=s8h.h4LpC,ls=s8h.h4LpS;
 let d46=lc[0]*lowM+ls[0];ls[0]=lc[1]*lowM-lc[3]*d46+ls[1];ls[1]=lc[2]*lowM-lc[4]*d46;if(d46>-1e-24&&d46<1e-24)d46=0;
 let h0=d46,h1=d46;const hc0=this.hC0,hc1=this.hC1,hx0=s8h.h4X0,hy0=s8h.h4Y0,hx1=s8h.h4X1,hy1=s8h.h4Y1;
@@ -3460,14 +3489,16 @@ if(this.dcOutL>-1e-24&&this.dcOutL<1e-24)this.dcOutL=0;if(this.dcOutR>-1e-24&&th
 oL-=dcG*this.dcOutL;oR-=dcG*this.dcOutR;
 const hl=this.laHistL,hr=this.laHistR,hw=this.laHistW;
 hl[hw]=oL;hr[hw]=oR;
-let hpL=0,hpR=0;
-for(let j=0;j<8;j++){const al=hl[j]<0?-hl[j]:hl[j],ar=hr[j]<0?-hr[j]:hr[j];if(al>hpL)hpL=al;if(ar>hpR)hpR=ar;}
-const tpSkip=fCeil*.617;
-const tp4xL=hpL>tpSkip?this._evalTp4x(hl,hw):hpL,tp4xR=hpR>tpSkip?this._evalTp4x(hr,hw):hpR;
-const tp4x=tp4xL>tp4xR?tp4xL:tp4xR;
+const instPk=Math.max(oL<0?-oL:oL,oR<0?-oR:oR);
+const c3=(hw-3)&7,c4=(hw-4)&7,tpSkip=fCeil*.58;
+const c3L=hl[c3],c4L=hl[c4],c3R=hr[c3],c4R=hr[c4];
+let tp4x=instPk;
+if(c3L>tpSkip||c3L<-tpSkip||c4L>tpSkip||c4L<-tpSkip||c3R>tpSkip||c3R<-tpSkip||c4R>tpSkip||c4R<-tpSkip){
+const tp4xL=this._evalTp4x(hl,hw),tp4xR=this._evalTp4x(hr,hw);
+tp4x=tp4xL>tp4xR?tp4xL:tp4xR;
+}
 this.laHistW=(hw+1)&7;
 const tp4xTgt=tp4x>fCeil?fCeil/tp4x:1;
-const instPk=Math.max(oL<0?-oL:oL,oR<0?-oR:oR);
 const instTgt=instPk>fCeil?fCeil/instPk:1;
 const laW=this.laW,laMask=this.laMask,laCnt=this.laCnt;
 this.laBufL[laW]=oL;this.laBufR[laW]=oR;
@@ -3704,7 +3735,7 @@ this.outPwrSlow+=aPwrSlow*(outPwr-this.outPwrSlow);
 const tw=this.tpHistW;
 this.tpHistL[tw]=finL;this.tpHistR[tw]=finR;
 let tpInst=outAbs;
-if(outAbs>this.tpMax*.58||this.tpMax<.01){
+if(outAbs>this.tpMax*.70&&outAbs>1e-4){
 const tpL=this._evalTp4x(this.tpHistL,tw),tpR=this._evalTp4x(this.tpHistR,tw);
 if(tpL>tpInst)tpInst=tpL;if(tpR>tpInst)tpInst=tpR;
 }
@@ -3834,7 +3865,7 @@ if(isNextP&&!this.heritage&&this.spkMix>.5&&lookId===0&&this.activeDrive>.5&&(th
 const s8q=this._s8u;const postLoudLkfs=this.ss(2.0,6.0,this.abLufsMacro-Math.max(lInDb,this.abLufsPhrase));const baseDlgComp=(isNextP&&!this.heritage&&this.spkMix>.5&&!this.abLock&&s8q.dCnt>8&&rawComp<0&&postLoudLkfs>1e-3&&(this.dlgConf||0)>=.35&&this.musicPureScore<.35)?(rawComp+this.ss(.35,.70,this.dlgConf||0)*postLoudLkfs*(Math.max(rawComp,Math.max(minAbDb,Math.min(0,4.342944819*Math.log((s8q.dKR+1e-12)/(s8q.dKP+1e-12)))))-rawComp)):rawComp;
 const effComp=((isNextP||this.heritage)&&!this.abLock&&baseDlgComp<0)?(baseDlgComp*(1-T.abMatch.quietReliefMax*this.abQuietRelief)):baseDlgComp;
 this.abGainDb=effComp*this.activeDrive;
-this.abGainTgt=Math.pow(10,this.abGainDb/20);}
+this.abGainTgt=Math.exp(this.abGainDb*0.11512925464970229);}
 this.diagCount+=n;
 const diagPeriod=this.hudOpen?(this.fs>>2):this.fs;
 if(this.diagCount>=diagPeriod){

@@ -113,6 +113,12 @@ class VocalPlane : DspStage {
     private var curHarshCutDb = Double.NaN
     private var lastAirFreqHz = Double.NaN
     private var configuredIsNextOrCustom = true
+    private var orchBpActiveLast = false
+    private var orchDcActiveLast = false
+    private var neuralDemaskActiveLast = false
+    private var softVocExpCnt = 0
+    private var lastSoftVocExpDb = 0.0
+    private val vocNatAirMaxLinMinus1 = 10.0.pow(DspTuning.L1_FloorAndVocal.VOC_NAT_AIR_MAX_DB / 20.0) - 1.0
     var hasPendingSlew: Boolean = false
         private set
 
@@ -190,6 +196,11 @@ class VocalPlane : DspStage {
         midTensionGuard.resetState()
         neuralMidAntiMud.resetState()
         neuralVoiceDemask.resetState()
+        orchBpActiveLast = false
+        orchDcActiveLast = false
+        neuralDemaskActiveLast = false
+        softVocExpCnt = 0
+        lastSoftVocExpDb = 0.0
         speechEnv = 0.0
         midEnvSlow = 0.0
         centerPurityEnv = 0.0
@@ -316,6 +327,8 @@ class VocalPlane : DspStage {
     }
 
     companion object {
+        private const val LN10_OVER_20 = 0.11512925464970229
+
         /** Single source of truth for the 175 Hz vocal chest span (shared by static filter init and /64 control rate). */
         fun chestSpanDb(voiceNorm: Double, prof: ModeProfile): Double {
             return (1.0 + 2.0 * voiceNorm) * prof.chestBodyScale * prof.chestExtraScale
@@ -514,7 +527,7 @@ class VocalPlane : DspStage {
             val breathSig = midIntimateBreathBand.process(midOut)
             val tensionSafe = 1.0 - (tensionDuckSm / (l1.TENSION_GUARD_MAX_CUT + 1e-6)).coerceIn(0.0, 1.0) * 0.70
             val airBridgeSyll = smoothStep(0.06, 0.22, frame.stftSyllabicMod) * (1.0 - 0.85 * frame.musicPureScore) * frame.quietFloorGate
-            val airBridgeMix = (10.0.pow(l1.VOC_NAT_AIR_MAX_DB / 20.0) - 1.0) * 0.58 * airBridgeSyll
+            val airBridgeMix = vocNatAirMaxLinMinus1 * 0.58 * airBridgeSyll
             val fmAirAdd = 0.055 * frame.fmContour * (1.0 - 0.78 * smoothStep(0.38, 0.78, midEnvSlow))
             val intimateBreath = (l1.INTIMATE_BREATH_MIX + airBridgeMix + fmAirAdd) * vocGate * (1.0 - 0.85 * sibGate) * tensionSafe * breathSig
 
@@ -545,39 +558,55 @@ class VocalPlane : DspStage {
             val thinLift = l1.VOC_MORPH_THIN_LIFT_DB * (1.0 - smoothStep(0.24, 0.44, loRatio)) * smoothStep(0.002, 0.012, vocMidRefEnv)
             vocMorphChestDeltaDb = (thinLift - baritoneCut) * vocGate * (1.0 - 0.85 * frame.musicPureScore)
 
-            val orchSig = orchGrainBp.process(mid)
-            val absOrch = abs(orchSig)
-            val absRawSide = abs(frame.side)
-            orchGrainEnv += (if (absOrch > orchGrainEnv) grainAtk else grainRel) * (absOrch - orchGrainEnv)
-            orchSideEnv += (if (absRawSide > orchSideEnv) grainAtk else grainRel) * (absRawSide - orchSideEnv)
             val neuralMusicPure = frame.stemMusic * (1.0 - 0.85 * frame.stemVoice)
             val orchMix = when {
                 frame.isExternalEffective -> l1.ORCH_GRAIN_MIX_HP
                 frame.heritageActive -> l1.ORCH_GRAIN_MIX_HERITAGE
                 else -> l1.ORCH_GRAIN_MIX
             }
-            val effOrchDrive = max(
-                frame.stftOrchComplex,
-                if (!frame.isExternalEffective) {
-                    0.72 * neuralMusicPure * smoothStep(0.0015, 0.0060, orchSideEnv) *
-                        smoothStep(0.18, 0.45, orchGrainEnv / (midEnvSlow + 0.004))
-                } else {
-                    0.0
-                },
-            )
-            if (orchMix > 0.0 && effOrchDrive > 1e-3 && orchGrainEnv > 1e-4) {
-                val uOrch = (orchSig / (orchGrainEnv + 1e-6)).coerceIn(-2.0, 2.0)
-                val evOrch = orchGrainDcHp.process((uOrch * uOrch - 0.5) * 0.5 * orchGrainEnv)
-                val orchSideG = smoothStep(0.0004, 0.0040, orchSideEnv)
-                val effMusicForGrain = max(frame.musicPureScore, neuralMusicPure)
-                val orchDlgBlock = vocGate * (1.0 - 0.85 * effMusicForGrain)
-                val orchNotDlg = 1.0 - smoothStep(0.22, 0.58, orchDlgBlock)
-                val orchFloor = smoothStep(0.0012, 0.0045, orchGrainEnv) * frame.quietFloorGate
-                val neuralGrainFree = 1.0 + (DspTuning.L10_Neural4Stem.MUSIC_GRAIN_FREE_BOOST + 0.42 * (1.0 - smoothStep(0.30, 0.70, midEnvSlow))) *
-                    neuralMusicPure * max(frame.stemMusicMaskFull, 0.65)
-                midOut += orchMix * neuralGrainFree * effOrchDrive * orchSideG * orchNotDlg * orchFloor * evOrch
+            if (orchMix > 0.0 && (frame.stftOrchComplex > 1e-3 || (!frame.isExternalEffective && neuralMusicPure > 1e-3))) {
+                orchBpActiveLast = true
+                val orchSig = orchGrainBp.process(mid)
+                val absOrch = abs(orchSig)
+                val absRawSide = abs(frame.side)
+                orchGrainEnv += (if (absOrch > orchGrainEnv) grainAtk else grainRel) * (absOrch - orchGrainEnv)
+                orchSideEnv += (if (absRawSide > orchSideEnv) grainAtk else grainRel) * (absRawSide - orchSideEnv)
+                val effOrchDrive = max(
+                    frame.stftOrchComplex,
+                    if (!frame.isExternalEffective) {
+                        0.72 * neuralMusicPure * smoothStep(0.0015, 0.0060, orchSideEnv) *
+                            smoothStep(0.18, 0.45, orchGrainEnv / (midEnvSlow + 0.004))
+                    } else {
+                        0.0
+                    },
+                )
+                if (effOrchDrive > 1e-3 && orchGrainEnv > 1e-4) {
+                    orchDcActiveLast = true
+                    val uOrch = (orchSig / (orchGrainEnv + 1e-6)).coerceIn(-2.0, 2.0)
+                    val evOrch = orchGrainDcHp.process((uOrch * uOrch - 0.5) * 0.5 * orchGrainEnv)
+                    val orchSideG = smoothStep(0.0004, 0.0040, orchSideEnv)
+                    val effMusicForGrain = max(frame.musicPureScore, neuralMusicPure)
+                    val orchDlgBlock = vocGate * (1.0 - 0.85 * effMusicForGrain)
+                    val orchNotDlg = 1.0 - smoothStep(0.22, 0.58, orchDlgBlock)
+                    val orchFloor = smoothStep(0.0012, 0.0045, orchGrainEnv) * frame.quietFloorGate
+                    val neuralGrainFree = 1.0 + (DspTuning.L10_Neural4Stem.MUSIC_GRAIN_FREE_BOOST + 0.42 * (1.0 - smoothStep(0.30, 0.70, midEnvSlow))) *
+                        neuralMusicPure * max(frame.stemMusicMaskFull, 0.65)
+                    midOut += orchMix * neuralGrainFree * effOrchDrive * orchSideG * orchNotDlg * orchFloor * evOrch
+                } else if (orchDcActiveLast) {
+                    orchGrainDcHp.resetState()
+                    orchDcActiveLast = false
+                }
             } else {
-                orchGrainDcHp.process(0.0)
+                if (orchBpActiveLast) {
+                    orchGrainBp.resetState()
+                    orchBpActiveLast = false
+                }
+                if (orchDcActiveLast) {
+                    orchGrainDcHp.resetState()
+                    orchDcActiveLast = false
+                }
+                orchGrainEnv *= 0.98
+                orchSideEnv *= 0.98
             }
 
             val attSig = microAttBp.process(midOut)
@@ -610,9 +639,10 @@ class VocalPlane : DspStage {
             // [LOOP 10 v2] Bounded 225 Hz Mid overlap anti-mud (0 on solo voice) & 1.65 kHz spoken voice de-masker (0 >=2.8 kHz)
             val l10 = DspTuning.L10_Neural4Stem
             val vRemix = frame.neuralVoiceRemix.coerceIn(0.0, 1.5)
-            val midMudSig = neuralMidAntiMud.process(midOut)
-            val dmSig = neuralVoiceDemask.process(midOut)
             if (vRemix > 1e-3) {
+                neuralDemaskActiveLast = true
+                val midMudSig = neuralMidAntiMud.process(midOut)
+                val dmSig = neuralVoiceDemask.process(midOut)
                 val maskReal = smoothStep(0.14, 0.56, frame.barkSideDuckAvg)
                 val ovThr = smoothStep(0.18, 0.50, frame.stemLowOverlap) * (0.18 + 0.82 * maskReal)
                 val soloVoiceKeep = 1.0 - 0.80 * (frame.stemVoice * (1.0 - 0.70 * frame.stemMusic))
@@ -632,8 +662,15 @@ class VocalPlane : DspStage {
                 if (dmGain > 1e-4) {
                     midOut += dmGain * dmSig
                 }
+            } else if (neuralDemaskActiveLast) {
+                neuralMidAntiMud.resetState()
+                neuralVoiceDemask.resetState()
+                neuralDemaskActiveLast = false
             }
         } else {
+            if (orchBpActiveLast) { orchGrainBp.resetState(); orchBpActiveLast = false }
+            if (orchDcActiveLast) { orchGrainDcHp.resetState(); orchDcActiveLast = false }
+            if (neuralDemaskActiveLast) { neuralMidAntiMud.resetState(); neuralVoiceDemask.resetState(); neuralDemaskActiveLast = false }
             vocLoEnv *= 0.98
             vocMidRefEnv *= 0.98
             lastLoRatio = 0.0
@@ -657,7 +694,7 @@ class VocalPlane : DspStage {
                 (l1.CHAR_LEVEL_NEG_SLOPE_DB * frame.vBassDelta * vocGate)
                     .coerceIn(l1.CHAR_LEVEL_NEG_MIN_DB, 0.0)
             }
-            10.0.pow(charLvlDb / 20.0)
+            exp(charLvlDb * LN10_OVER_20)
         } else {
             1.0
         }
@@ -697,13 +734,24 @@ class VocalPlane : DspStage {
                 else -> softVocAtk
             }
             softVocLiftDbSm += softAlpha * (softVocTgtDb - softVocLiftDbSm)
-            softVocLiftGainSm = if (softVocLiftDbSm > 1e-4) 10.0.pow(softVocLiftDbSm / 20.0) else 1.0
+            if (softVocLiftDbSm > 1e-4) {
+                if ((softVocExpCnt++ and 15) == 0 || abs(softVocLiftDbSm - lastSoftVocExpDb) > 0.015) {
+                    softVocLiftGainSm = exp(softVocLiftDbSm * LN10_OVER_20)
+                    lastSoftVocExpDb = softVocLiftDbSm
+                }
+            } else {
+                softVocLiftGainSm = 1.0
+                lastSoftVocExpDb = 0.0
+                softVocExpCnt = 0
+            }
             frame.softVocLiftDb = softVocLiftDbSm
         } else {
             macroSceneEnv *= 0.99
             phraseVocEnv *= 0.99
             softVocLiftDbSm = 0.0
             softVocLiftGainSm = 1.0
+            lastSoftVocExpDb = 0.0
+            softVocExpCnt = 0
             frame.softVocLiftDb = 0.0
         }
         frame.midOut = midOut * frame.midGainSm * charLevelGainSm * softVocLiftGainSm

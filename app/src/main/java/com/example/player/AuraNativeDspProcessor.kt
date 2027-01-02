@@ -278,6 +278,33 @@ class AuraNativeDspProcessor(
     private var lastActiveExternal = false
     // Deterministic zero-alloc xorshift32 PRNG seed for 16-bit TPDF dithering (reset on flush/reset)
     private var ditherSeed: Int = 0x6D2B79F5
+    // Block-level DspConfig preparation cache (skips redundant exp/pow/hypot/filter checks on identical consecutive blocks)
+    private var lastPreparedCfg: DspConfig? = null
+    private var lastPreparedTier: Int = -1
+    private var lastPreparedSampleRate: Double = -1.0
+    private var cIsNextOrCustom = false
+    private var cIsExternalEffective = false
+    private var cEffPlaneSep = 1.0
+    private var cEffAmb = 1.0
+    private var cWidthGain = 1.0
+    private var cRoomMix = 0.0
+    private var cRearMix = 0.0
+    private var cDomeMix = 0.0
+    private var cXtcMix = 0.0
+    private var cHrtfXfGain = 0.0
+    private var cHrtfConchaMix = 0.0
+    private var cSubBoost = 0.0
+    private var cMidGain = 1.0
+    private var cLookOutGainLin = 1.0
+    private var cDeviceEqMixTarget = 0.0
+    private var cRoomEqMixTarget = 0.0
+    private var cDolbyEnvGainTarget = 0.0
+    private var cParamAlpha = 0.0026
+    private var cStrictAbAlpha = 0.0041
+    private var cWetRampStep = 0.0015
+    private var cTargetDryDelay = 0.0
+    private var cWetTarget = 1.0
+    private var cStrictAbRefTarget = 0.0
 
     fun updateConfig(newConfig: DspConfig) {
         config = newConfig
@@ -336,6 +363,7 @@ class AuraNativeDspProcessor(
         modeSwitchPhase = 0
         modeSwitchPos = 0
         latchedConfig = null
+        lastPreparedCfg = null
         paramsInitialized = false
         dryDelayTap = 0.0
 
@@ -390,6 +418,7 @@ class AuraNativeDspProcessor(
         modeSwitchPos = 0
         bypassPassthroughActive = false
         dryDelayTap = if (config.enabled) chain.totalLatencySamples.toDouble() else 0.0
+        lastPreparedCfg = null
         ditherSeed = 0x6D2B79F5
     }
 
@@ -406,6 +435,7 @@ class AuraNativeDspProcessor(
         modeSwitchPhase = 0
         modeSwitchPos = 0
         latchedConfig = null
+        lastPreparedCfg = null
         ditherSeed = 0x6D2B79F5
     }
 
@@ -492,340 +522,382 @@ class AuraNativeDspProcessor(
                 framesRemaining
             }
 
-            val modeProfile = DspTuning.L3_ModeIsolation.forMode(cfg.calMode)
-            val isNextOrCustom = modeProfile.isNextOrCustom
-            val isV66 = modeProfile.isV66
-            val devProfile = DeviceProfileSpec.resolve(
-                requestedProfile = cfg.deviceProfile,
-                isExternalOutput = cfg.isExternalOutput,
-                tabS8UltraCalEnabled = cfg.tabS8UltraCalEnabled,
-                isNextOrCustom = isNextOrCustom,
-            )
-            chain.ensureFilters(
-                calMode = cfg.calMode,
-                look = cfg.look,
-                space = cfg.space,
-                voice = cfg.voice,
-                immersion = cfg.immersion,
-                heightSound = cfg.heightSound,
-                calSighDetail = cfg.calSighDetail,
-                calAmbClarity = cfg.calAmbClarity,
-                deviceProfile = devProfile,
-            )
-            chain.limiter.configureRoomEqAsymmetric(
-                leftBandsDb = cfg.roomEqBandsLeftDb ?: cfg.roomEqBandsDb,
-                rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
-                lrGainTrimDb = cfg.roomLrGainTrimDb,
-                lrDelayMicros = cfg.roomLrDelayMicros,
-            )
-            chain.spatial.configureRoomXtcRegularization(
-                roomEqEnabled = isNextOrCustom && cfg.roomEqEnabled && !cfg.isExternalOutput,
-                leftBandsDb = cfg.roomEqBandsLeftDb ?: cfg.roomEqBandsDb,
-                rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
-            )
-            chain.limiter.configureRoomPhaseFir(cfg.roomPhaseFirLeft, cfg.roomPhaseFirRight)
-            chain.limiter.configureSurfaceMode(cfg.surfaceMode)
+            val curTier = cpuGuard.qualityTier
+            val f = chain.frame
+            if (!paramsInitialized || cfg !== lastPreparedCfg || curTier != lastPreparedTier || sampleRateHz != lastPreparedSampleRate) {
+                val modeProfile = DspTuning.L3_ModeIsolation.forMode(cfg.calMode)
+                val isNextOrCustom = modeProfile.isNextOrCustom
+                val isV66 = modeProfile.isV66
+                val devProfile = DeviceProfileSpec.resolve(
+                    requestedProfile = cfg.deviceProfile,
+                    isExternalOutput = cfg.isExternalOutput,
+                    tabS8UltraCalEnabled = cfg.tabS8UltraCalEnabled,
+                    isNextOrCustom = isNextOrCustom,
+                )
+                chain.ensureFilters(
+                    calMode = cfg.calMode,
+                    look = cfg.look,
+                    space = cfg.space,
+                    voice = cfg.voice,
+                    immersion = cfg.immersion,
+                    heightSound = cfg.heightSound,
+                    calSighDetail = cfg.calSighDetail,
+                    calAmbClarity = cfg.calAmbClarity,
+                    deviceProfile = devProfile,
+                )
+                chain.limiter.configureRoomEqAsymmetric(
+                    leftBandsDb = cfg.roomEqBandsLeftDb ?: cfg.roomEqBandsDb,
+                    rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
+                    lrGainTrimDb = cfg.roomLrGainTrimDb,
+                    lrDelayMicros = cfg.roomLrDelayMicros,
+                )
+                chain.spatial.configureRoomXtcRegularization(
+                    roomEqEnabled = isNextOrCustom && cfg.roomEqEnabled && !cfg.isExternalOutput,
+                    leftBandsDb = cfg.roomEqBandsLeftDb ?: cfg.roomEqBandsDb,
+                    rightBandsDb = cfg.roomEqBandsRightDb ?: cfg.roomEqBandsDb,
+                )
+                chain.limiter.configureRoomPhaseFir(cfg.roomPhaseFirLeft, cfg.roomPhaseFirRight)
+                chain.limiter.configureSurfaceMode(cfg.surfaceMode)
 
-            val isExternalEffective = devProfile.isHeadphones
-        val applyDeviceEq = isNextOrCustom && devProfile.applySpeakerEq && !isExternalEffective
-        val deviceEqMixTarget = if (applyDeviceEq) {
-            if (cfg.isLandscape) 1.0 else devProfile.portraitEqScale
-        } else {
-            0.0
-        }
-        val roomEqMixTarget = if (isNextOrCustom && cfg.roomEqEnabled && !isExternalEffective) 1.0 else 0.0
+                val isExternalEffective = devProfile.isHeadphones
+                val applyDeviceEq = isNextOrCustom && devProfile.applySpeakerEq && !isExternalEffective
+                val deviceEqMixTarget = if (applyDeviceEq) {
+                    if (cfg.isLandscape) 1.0 else devProfile.portraitEqScale
+                } else {
+                    0.0
+                }
+                val roomEqMixTarget = if (isNextOrCustom && cfg.roomEqEnabled && !isExternalEffective) 1.0 else 0.0
 
-        val effPlaneSep = if (cfg.calMode == AuraCalMode.CUSTOM) {
-            cfg.calPlaneSep.toDouble().coerceIn(0.50, 1.80)
-        } else {
-            modeProfile.defaultPlaneSep
-        }
-        val effSubImpact = if (cfg.calMode == AuraCalMode.CUSTOM) {
-            cfg.calSubImpact.toDouble().coerceIn(0.50, 1.80)
-        } else {
-            modeProfile.defaultSubImpact
-        }
-        val effAmb = if (isNextOrCustom) cfg.calAmbClarity.toDouble().coerceIn(0.50, 1.80) else 1.0
+                val effPlaneSep = if (cfg.calMode == AuraCalMode.CUSTOM) {
+                    cfg.calPlaneSep.toDouble().coerceIn(0.50, 1.80)
+                } else {
+                    modeProfile.defaultPlaneSep
+                }
+                val effSubImpact = if (cfg.calMode == AuraCalMode.CUSTOM) {
+                    cfg.calSubImpact.toDouble().coerceIn(0.50, 1.80)
+                } else {
+                    modeProfile.defaultSubImpact
+                }
+                val effAmb = if (isNextOrCustom) cfg.calAmbClarity.toDouble().coerceIn(0.50, 1.80) else 1.0
 
-        val tuneGainFactor = 0.45 + 0.55 * cfg.tuneGain.toDouble().coerceIn(0.60, 1.60)
-        val tuneBurstFactor = (0.55 + 0.45 * cfg.tuneBurst.toDouble().coerceIn(0.50, 1.90)) *
-            (if (cfg.reliefStrong) 1.24 else 1.0)
-        val dolbyEnvDb = if (isNextOrCustom && cfg.dolbyEnv && !isExternalEffective &&
-            cfg.space == AuraSpaceMode.DOLBY && cfg.isLandscape
-        ) {
-            min(2.2, cfg.tuneEnvDb.toDouble().coerceIn(0.0, 6.0) * 0.35)
-        } else {
-            0.0
-        }
-        val dolbyEnvGainTarget = if (dolbyEnvDb > 1e-4) (10.0.pow(dolbyEnvDb / 20.0) - 1.0) else 0.0
+                val tuneGainFactor = 0.45 + 0.55 * cfg.tuneGain.toDouble().coerceIn(0.60, 1.60)
+                val tuneBurstFactor = (0.55 + 0.45 * cfg.tuneBurst.toDouble().coerceIn(0.50, 1.90)) *
+                    (if (cfg.reliefStrong) 1.24 else 1.0)
+                val dolbyEnvDb = if (isNextOrCustom && cfg.dolbyEnv && !isExternalEffective &&
+                    cfg.space == AuraSpaceMode.DOLBY && cfg.isLandscape
+                ) {
+                    min(2.2, cfg.tuneEnvDb.toDouble().coerceIn(0.0, 6.0) * 0.35)
+                } else {
+                    0.0
+                }
+                val dolbyEnvGainTarget = if (dolbyEnvDb > 1e-4) (10.0.pow(dolbyEnvDb / 20.0) - 1.0) else 0.0
 
-        val lk = LookSpec.forLook(cfg.look)
-        val isAutoLook = cfg.look == AuraSoundLook.AUTO && isNextOrCustom
-        val isBaselineLook = cfg.look == AuraSoundLook.AUTO || cfg.look == AuraSoundLook.NONE
-        val nextLookHeadroomDb = if (isNextOrCustom) {
-            when (cfg.look) {
-                AuraSoundLook.ACTION -> 0.20
-                AuraSoundLook.EMOTION -> 0.20
-                AuraSoundLook.FANTASY -> 0.20
-                AuraSoundLook.CONCERT -> 0.18
-                else -> 0.0
+                val lk = LookSpec.forLook(cfg.look)
+                val isAutoLook = cfg.look == AuraSoundLook.AUTO && isNextOrCustom
+                val isBaselineLook = cfg.look == AuraSoundLook.AUTO || cfg.look == AuraSoundLook.NONE
+                val nextLookHeadroomDb = if (isNextOrCustom) {
+                    when (cfg.look) {
+                        AuraSoundLook.ACTION -> 0.20
+                        AuraSoundLook.EMOTION -> 0.20
+                        AuraSoundLook.FANTASY -> 0.20
+                        AuraSoundLook.CONCERT -> 0.18
+                        else -> 0.0
+                    }
+                } else {
+                    0.0
+                }
+                val effLookOutDb = lk.outLevelDb + nextLookHeadroomDb
+                val lookOutGainLin = if (effLookOutDb != 0.0) 10.0.pow(effLookOutDb / 20.0) else 1.0
+
+                val spaceWidthMul = when (cfg.space) {
+                    AuraSpaceMode.DOLBY -> if (isNextOrCustom) {
+                        if (isExternalEffective) 1.24 else if (cfg.isLandscape) 1.38 else 1.20
+                    } else {
+                        if (isExternalEffective) 1.20 else if (cfg.isLandscape) 1.30 else 1.15
+                    }
+                    AuraSpaceMode.AURA -> if (isNextOrCustom) {
+                        if (isExternalEffective) 1.24 else if (cfg.isLandscape) 1.20 else 1.12
+                    } else {
+                        if (isExternalEffective) 1.15 else if (cfg.isLandscape) 1.24 else 1.12
+                    }
+                    AuraSpaceMode.STEREO -> 1.00
+                }
+                val systemDspCompatEffective = cfg.systemDspCompat && isNextOrCustom && !isExternalEffective
+                val sysCompatAmbMul = if (systemDspCompatEffective) 0.55 else 1.0
+                val sysCompatXtcMul = if (systemDspCompatEffective) 0.35 else 1.0
+                val rawWidthGain = (1.0 + (spaceWidthMul - 1.0) * (0.45 + 0.55 * cfg.immersion.toDouble()) *
+                    (if (modeProfile.widthV66Override > 0.0) modeProfile.widthV66Override else 0.90 + 0.20 * effPlaneSep) * tuneGainFactor) * lk.widthMul
+                val widthGain = if (systemDspCompatEffective && rawWidthGain > 1.0) {
+                    1.0 + (rawWidthGain - 1.0) * 0.50
+                } else {
+                    rawWidthGain
+                }
+
+                val roomMix = if (cfg.space == AuraSpaceMode.STEREO) {
+                    lk.stereoRoomFloor
+                } else {
+                    val auraRoomTrim = if (isNextOrCustom && !isExternalEffective && cfg.space == AuraSpaceMode.AURA) 0.56 else 1.0
+                    (0.05 + 0.16 * cfg.room.toDouble()) * auraRoomTrim * (if (cfg.cinema) 1.24 else 1.0) *
+                        modeProfile.roomModeScale * lk.roomMul * (0.80 + 0.20 * tuneGainFactor) * sysCompatAmbMul
+                }
+                val rearMix = if (isNextOrCustom && cfg.space != AuraSpaceMode.STEREO) {
+                    (0.16 + 0.26 * cfg.immersion.toDouble()) * lk.roomMul *
+                        (if (cfg.space == AuraSpaceMode.AURA) 0.78 else 1.0) * tuneGainFactor * sysCompatAmbMul
+                } else {
+                    0.0
+                }
+                val domeMix = if (isNextOrCustom && cfg.heightSound && cfg.space != AuraSpaceMode.STEREO) {
+                    (0.14 + 0.24 * cfg.immersion.toDouble()) *
+                        (if (cfg.space == AuraSpaceMode.AURA) 0.96 else 1.0) * tuneGainFactor * sysCompatAmbMul
+                } else {
+                    0.0
+                }
+                val deepLowVolNative = if (isNextOrCustom && !isExternalEffective && cfg.loud) {
+                    (((-18f - cfg.volumeDb) / 14f).coerceIn(0f, 1f)).toDouble()
+                } else {
+                    0.0
+                }
+                val fmContourNative = if (isNextOrCustom && !isExternalEffective) {
+                    val t = ((cfg.volumeDb.toDouble() + 28.0) / 22.0).coerceIn(0.0, 1.0)
+                    1.0 - t * t * (3.0 - 2.0 * t)
+                } else {
+                    0.0
+                }
+                val subBoost = (0.10 + 0.30 * cfg.bass.toDouble()) * effSubImpact * lk.subMul *
+                    (if (cfg.loud && cfg.volumeDb < -12f) 1.15 else 1.0) *
+                    (1.0 + 0.22 * deepLowVolNative) *
+                    (if (isNextOrCustom && cfg.nightMode) 0.90 else 1.0)
+                val punchScale = (0.08 + 0.26 * cfg.punch.toDouble()) * effSubImpact * lk.punchMul * tuneBurstFactor
+                val midGain = if (isNextOrCustom) modeProfile.midBaseGain * lk.midMul else modeProfile.midBaseGain
+                val fdnPollLp = 1.0 - exp(-2.0 * PI * lk.fdnCutHz / sampleRateHz)
+
+                // Dual-Band Holographic Off-Screen XTC + Geometry-Coupled Early Reflections
+                val dCl = cfg.dist.toDouble().coerceIn(0.30, 1.10)
+                val spkHalf = if (cfg.spkHalfMeters > 0.05f) {
+                    cfg.spkHalfMeters.toDouble().coerceIn(0.065, 0.22)
+                } else {
+                    devProfile.defaultSpkHalf(cfg.isLandscape)
+                }
+                val hx = if (isNextOrCustom) cfg.headOffsetMeters.toDouble().coerceIn(-0.20, 0.20) else 0.0
+                val rLNear = hypot(if (cfg.isLandscape) max(0.02, spkHalf + hx - 0.0875) else kotlin.math.abs(spkHalf + hx - 0.0875), dCl)
+                val rLFar = hypot(spkHalf + hx + 0.0875, dCl)
+                val rRNear = hypot(if (cfg.isLandscape) max(0.02, spkHalf - hx - 0.0875) else kotlin.math.abs(spkHalf - hx - 0.0875), dCl)
+                val rRFar = hypot(spkHalf - hx + 0.0875, dCl)
+                val calOffS = if (isNextOrCustom) cfg.xtcCalOffsetUs.toDouble().coerceIn(-60.0, 60.0) * 1e-6 else 0.0
+                val tauMin = if (cfg.isLandscape) 0.00007 else 0.000045
+                val xtcTauL = ((rLFar - rLNear) / 343.0 + calOffS).coerceIn(tauMin, 0.00042)
+                val xtcTauR = ((rRFar - rRNear) / 343.0 + calOffS).coerceIn(tauMin, 0.00042)
+                val xtcTauS = 0.5 * (xtcTauL + xtcTauR)
+                val maxXtcTap = (chain.spatial.xtcBufSize - 4).toDouble()
+                val xtcTapF = (xtcTauS * sampleRateHz).coerceIn(1.0, maxXtcTap)
+                val xtcTapFL = (xtcTauL * sampleRateHz).coerceIn(1.0, maxXtcTap)
+                val xtcTapFR = (xtcTauR * sampleRateHz).coerceIn(1.0, maxXtcTap)
+                val xtcTapLoFL = ((xtcTauL * 1.12).coerceIn(0.000075, 0.00046) * sampleRateHz).coerceIn(1.0, maxXtcTap)
+                val xtcTapLoFR = ((xtcTauR * 1.12).coerceIn(0.000075, 0.00046) * sampleRateHz).coerceIn(1.0, maxXtcTap)
+                val headIld = if (isNextOrCustom) (hx * 0.45).coerceIn(-0.12, 0.12) else 0.0
+                val xtcIldL = 1.0 - headIld
+                val xtcIldR = 1.0 + headIld
+                val headIldLo = if (isNextOrCustom) (hx * 0.22).coerceIn(-0.07, 0.07) else 0.0
+                val headIldHi = if (isNextOrCustom) (hx * 1.15).coerceIn(-0.24, 0.24) else 0.0
+                val xtcIldLoL = 1.0 - headIldLo
+                val xtcIldLoR = 1.0 + headIldLo
+                val xtcIldHiL = 1.0 - headIldHi
+                val xtcIldHiR = 1.0 + headIldHi
+                chain.spatial.updateGeometry(spkHalf, dCl)
+                val xtcBaseFc = if (cfg.isLandscape) devProfile.xtcBaseFcLandscapeHz else devProfile.xtcBaseFcPortraitHz
+                val distFactor = ((0.85 - dCl) / 0.50).coerceIn(0.0, 1.0)
+                val xtcFc = xtcBaseFc + 950.0 * distFactor
+                val xtcLpA = 1.0 - exp(-2.0 * PI * xtcFc / sampleRateHz)
+                val l5 = DspTuning.L5_SideAndSpatial
+                val xtcLoLpA = 1.0 - exp(-2.0 * PI * l5.XTC_LO_LP_HZ / sampleRateHz)
+                val xtcHiFc = (if (cfg.isLandscape) l5.XTC_HI_SHADOW_LANDSCAPE_HZ else l5.XTC_HI_SHADOW_PORTRAIT_HZ) + 450.0 * distFactor
+                val xtcHiLpA = 1.0 - exp(-2.0 * PI * xtcHiFc / sampleRateHz)
+                val xtcActive = isNextOrCustom && !isExternalEffective && cfg.space != AuraSpaceMode.STEREO
+                val xtcMix = if (xtcActive) {
+                    val portraitGuard = if (cfg.isLandscape) 1.0 else 0.56
+                    val rawXtc = (0.38 + 0.24 * cfg.immersion.toDouble()) * portraitGuard *
+                        (if (cfg.space == AuraSpaceMode.AURA) 0.84 else 0.96) * (0.80 + 0.20 * tuneGainFactor)
+                    rawXtc.coerceIn(0.0, l5.XTC_RAW_MIX_CAP) * sysCompatXtcMul
+                } else {
+                    0.0
+                }
+
+                // 3-Profile Headphone HRTF (explicit user calibration 0..2 or auto suggestion)
+                val hrtfIdx = if (cfg.hrtfProfile in 0..2) {
+                    cfg.hrtfProfile
+                } else when {
+                    cfg.space == AuraSpaceMode.AURA -> 2
+                    cfg.cinema -> 1
+                    else -> 0
+                }
+                val hrtfActive = isNextOrCustom && isExternalEffective && cfg.space != AuraSpaceMode.STEREO
+                val hrtfConchaMix = if (hrtfActive) {
+                    val baseC = when (hrtfIdx) {
+                        2 -> 0.22
+                        1 -> 0.17
+                        else -> 0.14
+                    }
+                    baseC * (0.45 + 0.55 * cfg.immersion.toDouble())
+                } else {
+                    0.0
+                }
+                val hrtfXfGain = if (hrtfActive) {
+                    val profMul = when (hrtfIdx) {
+                        1 -> 1.30
+                        2 -> 1.46
+                        else -> 1.12
+                    }
+                    0.17 * profMul * (0.45 + 0.55 * cfg.immersion.toDouble())
+                } else {
+                    0.0
+                }
+
+                val rawAtk = cfg.impactAttackMs.toDouble()
+                val rawBody = cfg.impactBodyMs.toDouble()
+                val atkMs = (if (isNextOrCustom && kotlin.math.abs(rawAtk - 6.0) < 0.05) lk.defaultImpactAttackMs else rawAtk).coerceIn(3.0, 10.0)
+                val bodyMs = (if (isNextOrCustom && kotlin.math.abs(rawBody - 75.0) < 0.5) lk.defaultImpactBodyMs else rawBody).coerceIn(40.0, 120.0)
+                chain.subBass.updateImpactTimes(atkMs, bodyMs)
+
+                // Populate block-level invariants on DspFrame
+                f.calMode = cfg.calMode
+                f.modeIdx = cfg.calMode.index.coerceIn(0, 3)
+                f.isNextOrCustom = isNextOrCustom
+                f.isV66 = isV66
+                f.isAutoLook = isAutoLook
+                f.isBaselineLook = isBaselineLook
+                f.isExternalEffective = isExternalEffective
+                f.systemDspCompat = systemDspCompatEffective
+                val volNorm = ((cfg.volumeDb + 36f) / 36f).coerceIn(0f, 1f).toDouble()
+                val volT = ((volNorm - 0.35) / 0.45).coerceIn(0.0, 1.0)
+                val volSs = volT * volT * (3.0 - 2.0 * volT)
+                f.smartAmpVolDrive = if (isNextOrCustom && !isExternalEffective && cfg.tabS8UltraCalEnabled) {
+                    0.35 + 0.65 * volSs
+                } else {
+                    0.0
+                }
+                f.isLandscape = cfg.isLandscape
+                f.nightModeActive = cfg.nightMode
+                f.abMatchEnabled = cfg.abMatchEnabled
+                f.abMatchLocked = cfg.abMatchLocked
+                f.hrtfActive = hrtfActive
+                f.hrtfIdx = hrtfIdx
+                f.look = lk
+                f.deviceProfile = devProfile
+                f.voiceNorm = cfg.voice.toDouble().coerceIn(0.0, 1.0)
+                f.fmContour = fmContourNative
+                f.voiceChestSpanDb = VocalPlane.chestSpanDb(f.voiceNorm, modeProfile)
+                f.vBassDelta = cfg.calVoiceBody.toDouble().coerceIn(0.50, 1.80) - 1.0
+                f.xtcTapF = xtcTapF
+                f.xtcTapFL = xtcTapFL
+                f.xtcTapFR = xtcTapFR
+                f.xtcTapLoFL = xtcTapLoFL
+                f.xtcTapLoFR = xtcTapLoFR
+                f.xtcIldL = xtcIldL
+                f.xtcIldR = xtcIldR
+                f.xtcIldLoL = xtcIldLoL
+                f.xtcIldLoR = xtcIldLoR
+                f.xtcIldHiL = xtcIldHiL
+                f.xtcIldHiR = xtcIldHiR
+                f.xtcLpA = xtcLpA
+                f.xtcLoLpA = xtcLoLpA
+                f.xtcHiLpA = xtcHiLpA
+                f.xtcTauS = xtcTauS
+                f.spkHalfMeters = spkHalf
+                f.distMeters = dCl
+                f.headOffsetMeters = hx
+                f.xtcCalOffsetSec = calOffS
+                f.xtcHiCpuFade = if (curTier >= 2) 0.35 else 1.0
+                f.punchScale = punchScale
+                f.impactAttackMs = atkMs
+                f.impactBodyMs = bodyMs
+                f.fdnPollLp = fdnPollLp
+                f.sceneRespirationMode = if (isNextOrCustom) cfg.sceneRespiration.index else 0
+                f.liveHeadActive = cfg.liveHeadActive
+                f.liveFaceDetected = cfg.liveFaceDetected
+                f.liveHeadXMeters = hx
+                f.isStereoSpace = (cfg.space == AuraSpaceMode.STEREO)
+                f.immersionNorm = cfg.immersion.toDouble().coerceIn(0.0, 1.0)
+                f.neuralBassDepth = cfg.neuralBassDepth.toDouble().coerceIn(0.0, 1.5)
+                f.neuralVoiceRemix = cfg.neuralVoiceRemix.toDouble().coerceIn(0.0, 1.5)
+
+                cIsNextOrCustom = isNextOrCustom
+                cIsExternalEffective = isExternalEffective
+                cEffPlaneSep = effPlaneSep
+                cEffAmb = effAmb
+                cWidthGain = widthGain
+                cRoomMix = roomMix
+                cRearMix = rearMix
+                cDomeMix = domeMix
+                cXtcMix = xtcMix
+                cHrtfXfGain = hrtfXfGain
+                cHrtfConchaMix = hrtfConchaMix
+                cSubBoost = subBoost
+                cMidGain = midGain
+                cLookOutGainLin = lookOutGainLin
+                cDeviceEqMixTarget = deviceEqMixTarget
+                cRoomEqMixTarget = roomEqMixTarget
+                cDolbyEnvGainTarget = dolbyEnvGainTarget
+                cParamAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.008))
+                cStrictAbAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.005))
+                cWetRampStep = 1.0 / (sampleRateHz * 0.014).coerceAtLeast(32.0)
+                cTargetDryDelay = if (isNextOrCustom) chain.limiter.lookaheadSamples.toDouble() else 0.0
+                cWetTarget = if (cfg.enabled) 1.0 else 0.0
+                cStrictAbRefTarget = if (cfg.strictAbReference) 1.0 else 0.0
+                lastPreparedCfg = cfg
+                lastPreparedTier = curTier
+                lastPreparedSampleRate = sampleRateHz
             }
-        } else {
-            0.0
-        }
-        val effLookOutDb = lk.outLevelDb + nextLookHeadroomDb
-        val lookOutGainLin = if (effLookOutDb != 0.0) 10.0.pow(effLookOutDb / 20.0) else 1.0
 
-        val spaceWidthMul = when (cfg.space) {
-            AuraSpaceMode.DOLBY -> if (isNextOrCustom) {
-                if (isExternalEffective) 1.24 else if (cfg.isLandscape) 1.38 else 1.20
-            } else {
-                if (isExternalEffective) 1.20 else if (cfg.isLandscape) 1.30 else 1.15
+            val isNextOrCustom = cIsNextOrCustom
+            val isExternalEffective = cIsExternalEffective
+            val effPlaneSep = cEffPlaneSep
+            val effAmb = cEffAmb
+            val widthGain = cWidthGain
+            val roomMix = cRoomMix
+            val rearMix = cRearMix
+            val domeMix = cDomeMix
+            val xtcMix = cXtcMix
+            val hrtfXfGain = cHrtfXfGain
+            val hrtfConchaMix = cHrtfConchaMix
+            val subBoost = cSubBoost
+            val midGain = cMidGain
+            val lookOutGainLin = cLookOutGainLin
+            val deviceEqMixTarget = cDeviceEqMixTarget
+            val roomEqMixTarget = cRoomEqMixTarget
+            val dolbyEnvGainTarget = cDolbyEnvGainTarget
+            val paramAlpha = cParamAlpha
+            val strictAbAlpha = cStrictAbAlpha
+            val wetRampStep = cWetRampStep
+            val targetDryDelay = cTargetDryDelay
+            // Single-tap fractional delay glide (0.05 samples/sample -> ~40 ms @ 48 kHz): 0.00 dB flat magnitude, zero comb notches
+            val delayGlideStep = 0.05
+            val wetTarget = cWetTarget
+            val strictAbRefTarget = cStrictAbRefTarget
+            if (!paramsInitialized) {
+                widthGainSm = widthGain
+                roomMixSm = roomMix
+                rearMixSm = rearMix
+                domeMixSm = domeMix
+                xtcMixSm = xtcMix
+                hrtfXfGainSm = hrtfXfGain
+                hrtfConchaMixSm = hrtfConchaMix
+                subBoostSm = subBoost
+                midGainSm = midGain
+                lookOutGainLinSm = lookOutGainLin
+                deviceEqMixSm = deviceEqMixTarget
+                roomEqMixSm = roomEqMixTarget
+                dolbyEnvGainSm = dolbyEnvGainTarget
+                abGainLinSm = chain.limiter.abGainLin
+                strictAbRefMixSm = strictAbRefTarget
+                wetSmooth = wetTarget
+                dryDelayTap = if (cfg.enabled) targetDryDelay else 0.0
+                lastActiveIsNextOrCustom = isNextOrCustom
+                lastActiveExternal = isExternalEffective
+                latchedConfig = cfg
+                paramsInitialized = true
+            } else if (modeSwitchPhase == 0) {
+                latchedConfig = cfg
             }
-            AuraSpaceMode.AURA -> if (isNextOrCustom) {
-                if (isExternalEffective) 1.24 else if (cfg.isLandscape) 1.20 else 1.12
-            } else {
-                if (isExternalEffective) 1.15 else if (cfg.isLandscape) 1.24 else 1.12
-            }
-            AuraSpaceMode.STEREO -> 1.00
-        }
-        val systemDspCompatEffective = cfg.systemDspCompat && isNextOrCustom && !isExternalEffective
-        val sysCompatAmbMul = if (systemDspCompatEffective) 0.55 else 1.0
-        val sysCompatXtcMul = if (systemDspCompatEffective) 0.35 else 1.0
-        val rawWidthGain = (1.0 + (spaceWidthMul - 1.0) * (0.45 + 0.55 * cfg.immersion.toDouble()) *
-            (if (modeProfile.widthV66Override > 0.0) modeProfile.widthV66Override else 0.90 + 0.20 * effPlaneSep) * tuneGainFactor) * lk.widthMul
-        val widthGain = if (systemDspCompatEffective && rawWidthGain > 1.0) {
-            1.0 + (rawWidthGain - 1.0) * 0.50
-        } else {
-            rawWidthGain
-        }
-
-        val roomMix = if (cfg.space == AuraSpaceMode.STEREO) {
-            lk.stereoRoomFloor
-        } else {
-            val auraRoomTrim = if (isNextOrCustom && !isExternalEffective && cfg.space == AuraSpaceMode.AURA) 0.56 else 1.0
-            (0.05 + 0.16 * cfg.room.toDouble()) * auraRoomTrim * (if (cfg.cinema) 1.24 else 1.0) *
-                modeProfile.roomModeScale * lk.roomMul * (0.80 + 0.20 * tuneGainFactor) * sysCompatAmbMul
-        }
-        val rearMix = if (isNextOrCustom && cfg.space != AuraSpaceMode.STEREO) {
-            (0.16 + 0.26 * cfg.immersion.toDouble()) * lk.roomMul *
-                (if (cfg.space == AuraSpaceMode.AURA) 0.78 else 1.0) * tuneGainFactor * sysCompatAmbMul
-        } else {
-            0.0
-        }
-        val domeMix = if (isNextOrCustom && cfg.heightSound && cfg.space != AuraSpaceMode.STEREO) {
-            (0.14 + 0.24 * cfg.immersion.toDouble()) *
-                (if (cfg.space == AuraSpaceMode.AURA) 0.96 else 1.0) * tuneGainFactor * sysCompatAmbMul
-        } else {
-            0.0
-        }
-        val deepLowVolNative = if (isNextOrCustom && !isExternalEffective && cfg.loud) {
-            (((-18f - cfg.volumeDb) / 14f).coerceIn(0f, 1f)).toDouble()
-        } else {
-            0.0
-        }
-        val fmContourNative = if (isNextOrCustom && !isExternalEffective) {
-            val t = ((cfg.volumeDb.toDouble() + 28.0) / 22.0).coerceIn(0.0, 1.0)
-            1.0 - t * t * (3.0 - 2.0 * t)
-        } else {
-            0.0
-        }
-        val subBoost = (0.10 + 0.30 * cfg.bass.toDouble()) * effSubImpact * lk.subMul *
-            (if (cfg.loud && cfg.volumeDb < -12f) 1.15 else 1.0) *
-            (1.0 + 0.22 * deepLowVolNative) *
-            (if (isNextOrCustom && cfg.nightMode) 0.90 else 1.0)
-        val punchScale = (0.08 + 0.26 * cfg.punch.toDouble()) * effSubImpact * lk.punchMul * tuneBurstFactor
-        val midGain = if (isNextOrCustom) modeProfile.midBaseGain * lk.midMul else modeProfile.midBaseGain
-        val fdnPollLp = 1.0 - exp(-2.0 * PI * lk.fdnCutHz / sampleRateHz)
-
-        // Dual-Band Holographic Off-Screen XTC + Geometry-Coupled Early Reflections
-        val dCl = cfg.dist.toDouble().coerceIn(0.30, 1.10)
-        val spkHalf = if (cfg.spkHalfMeters > 0.05f) {
-            cfg.spkHalfMeters.toDouble().coerceIn(0.065, 0.22)
-        } else {
-            devProfile.defaultSpkHalf(cfg.isLandscape)
-        }
-        val hx = if (isNextOrCustom) cfg.headOffsetMeters.toDouble().coerceIn(-0.20, 0.20) else 0.0
-        val rLNear = hypot(if (cfg.isLandscape) max(0.02, spkHalf + hx - 0.0875) else kotlin.math.abs(spkHalf + hx - 0.0875), dCl)
-        val rLFar = hypot(spkHalf + hx + 0.0875, dCl)
-        val rRNear = hypot(if (cfg.isLandscape) max(0.02, spkHalf - hx - 0.0875) else kotlin.math.abs(spkHalf - hx - 0.0875), dCl)
-        val rRFar = hypot(spkHalf - hx + 0.0875, dCl)
-        val calOffS = if (isNextOrCustom) cfg.xtcCalOffsetUs.toDouble().coerceIn(-60.0, 60.0) * 1e-6 else 0.0
-        val tauMin = if (cfg.isLandscape) 0.00007 else 0.000045
-        val xtcTauL = ((rLFar - rLNear) / 343.0 + calOffS).coerceIn(tauMin, 0.00042)
-        val xtcTauR = ((rRFar - rRNear) / 343.0 + calOffS).coerceIn(tauMin, 0.00042)
-        val xtcTauS = 0.5 * (xtcTauL + xtcTauR)
-        val maxXtcTap = (chain.spatial.xtcBufSize - 4).toDouble()
-        val xtcTapF = (xtcTauS * sampleRateHz).coerceIn(1.0, maxXtcTap)
-        val xtcTapFL = (xtcTauL * sampleRateHz).coerceIn(1.0, maxXtcTap)
-        val xtcTapFR = (xtcTauR * sampleRateHz).coerceIn(1.0, maxXtcTap)
-        // Woodworth low-frequency spherical diffraction factor (~1.12x longer effective ITD below 950 Hz)
-        val xtcTapLoFL = ((xtcTauL * 1.12).coerceIn(0.000075, 0.00046) * sampleRateHz).coerceIn(1.0, maxXtcTap)
-        val xtcTapLoFR = ((xtcTauR * 1.12).coerceIn(0.000075, 0.00046) * sampleRateHz).coerceIn(1.0, maxXtcTap)
-        // Frequency-dependent head-shadow ILD: gentle below 950 Hz, stronger above 950 Hz
-        val headIld = if (isNextOrCustom) (hx * 0.45).coerceIn(-0.12, 0.12) else 0.0
-        val xtcIldL = 1.0 - headIld
-        val xtcIldR = 1.0 + headIld
-        val headIldLo = if (isNextOrCustom) (hx * 0.22).coerceIn(-0.07, 0.07) else 0.0
-        val headIldHi = if (isNextOrCustom) (hx * 1.15).coerceIn(-0.24, 0.24) else 0.0
-        val xtcIldLoL = 1.0 - headIldLo
-        val xtcIldLoR = 1.0 + headIldLo
-        val xtcIldHiL = 1.0 - headIldHi
-        val xtcIldHiR = 1.0 + headIldHi
-        chain.spatial.updateGeometry(spkHalf, dCl)
-        chain.spatial.updateXtcRegularization(xtcTauS)
-        val xtcBaseFc = if (cfg.isLandscape) devProfile.xtcBaseFcLandscapeHz else devProfile.xtcBaseFcPortraitHz
-        val distFactor = ((0.85 - dCl) / 0.50).coerceIn(0.0, 1.0)
-        val xtcFc = xtcBaseFc + 950.0 * distFactor
-        val xtcLpA = 1.0 - exp(-2.0 * PI * xtcFc / sampleRateHz)
-        val l5 = DspTuning.L5_SideAndSpatial
-        // Band 1 cutoff (880 Hz) & Band 2 spherical head-shadow cross-path cutoff (3.5-4.3 kHz landscape / 2.75-3.55 kHz portrait)
-        val xtcLoLpA = 1.0 - exp(-2.0 * PI * l5.XTC_LO_LP_HZ / sampleRateHz)
-        val xtcHiFc = (if (cfg.isLandscape) l5.XTC_HI_SHADOW_LANDSCAPE_HZ else l5.XTC_HI_SHADOW_PORTRAIT_HZ) + 450.0 * distFactor
-        val xtcHiLpA = 1.0 - exp(-2.0 * PI * xtcHiFc / sampleRateHz)
-        val xtcActive = isNextOrCustom && !isExternalEffective && cfg.space != AuraSpaceMode.STEREO
-        val xtcMix = if (xtcActive) {
-            val portraitGuard = if (cfg.isLandscape) 1.0 else 0.56
-            val rawXtc = (0.38 + 0.24 * cfg.immersion.toDouble()) * portraitGuard *
-                (if (cfg.space == AuraSpaceMode.AURA) 0.84 else 0.96) * (0.80 + 0.20 * tuneGainFactor)
-            rawXtc.coerceIn(0.0, l5.XTC_RAW_MIX_CAP) * sysCompatXtcMul
-        } else {
-            0.0
-        }
-
-        // 3-Profile Headphone HRTF (explicit user calibration 0..2 or auto suggestion)
-        val hrtfIdx = if (cfg.hrtfProfile in 0..2) {
-            cfg.hrtfProfile
-        } else when {
-            cfg.space == AuraSpaceMode.AURA -> 2
-            cfg.cinema -> 1
-            else -> 0
-        }
-        val hrtfActive = isNextOrCustom && isExternalEffective && cfg.space != AuraSpaceMode.STEREO
-        val hrtfConchaMix = if (hrtfActive) {
-            val baseC = when (hrtfIdx) {
-                2 -> 0.22
-                1 -> 0.17
-                else -> 0.14
-            }
-            baseC * (0.45 + 0.55 * cfg.immersion.toDouble())
-        } else {
-            0.0
-        }
-        val hrtfXfGain = if (hrtfActive) {
-            val profMul = when (hrtfIdx) {
-                1 -> 1.30
-                2 -> 1.46
-                else -> 1.12
-            }
-            0.17 * profMul * (0.45 + 0.55 * cfg.immersion.toDouble())
-        } else {
-            0.0
-        }
-
-        // Update split impact timing envelopes (per-Look defaults on Next/Custom when user hasn't customized sliders)
-        val rawAtk = cfg.impactAttackMs.toDouble()
-        val rawBody = cfg.impactBodyMs.toDouble()
-        val atkMs = (if (isNextOrCustom && kotlin.math.abs(rawAtk - 6.0) < 0.05) lk.defaultImpactAttackMs else rawAtk).coerceIn(3.0, 10.0)
-        val bodyMs = (if (isNextOrCustom && kotlin.math.abs(rawBody - 75.0) < 0.5) lk.defaultImpactBodyMs else rawBody).coerceIn(40.0, 120.0)
-        chain.subBass.updateImpactTimes(atkMs, bodyMs)
-
-        // Populate block-level invariants on DspFrame
-        val f = chain.frame
-        f.calMode = cfg.calMode
-        f.modeIdx = cfg.calMode.index.coerceIn(0, 3)
-        f.isNextOrCustom = isNextOrCustom
-        f.isV66 = isV66
-        f.isAutoLook = isAutoLook
-        f.isBaselineLook = isBaselineLook
-        f.isExternalEffective = isExternalEffective
-        f.systemDspCompat = systemDspCompatEffective
-        val volNorm = ((cfg.volumeDb + 36f) / 36f).coerceIn(0f, 1f).toDouble()
-        val volT = ((volNorm - 0.35) / 0.45).coerceIn(0.0, 1.0)
-        val volSs = volT * volT * (3.0 - 2.0 * volT)
-        f.smartAmpVolDrive = if (isNextOrCustom && !isExternalEffective && cfg.tabS8UltraCalEnabled) {
-            0.35 + 0.65 * volSs
-        } else {
-            0.0
-        }
-        f.isLandscape = cfg.isLandscape
-        f.nightModeActive = cfg.nightMode
-        f.abMatchEnabled = cfg.abMatchEnabled
-        f.abMatchLocked = cfg.abMatchLocked
-        f.hrtfActive = hrtfActive
-        f.hrtfIdx = hrtfIdx
-        f.look = lk
-        f.deviceProfile = devProfile
-        f.voiceNorm = cfg.voice.toDouble().coerceIn(0.0, 1.0)
-        f.fmContour = fmContourNative
-        f.voiceChestSpanDb = VocalPlane.chestSpanDb(f.voiceNorm, DspTuning.L3_ModeIsolation.forMode(cfg.calMode))
-        f.vBassDelta = cfg.calVoiceBody.toDouble().coerceIn(0.50, 1.80) - 1.0
-        f.xtcTapF = xtcTapF
-        f.xtcTapFL = xtcTapFL
-        f.xtcTapFR = xtcTapFR
-        f.xtcTapLoFL = xtcTapLoFL
-        f.xtcTapLoFR = xtcTapLoFR
-        f.xtcIldL = xtcIldL
-        f.xtcIldR = xtcIldR
-        f.xtcIldLoL = xtcIldLoL
-        f.xtcIldLoR = xtcIldLoR
-        f.xtcIldHiL = xtcIldHiL
-        f.xtcIldHiR = xtcIldHiR
-        f.xtcLpA = xtcLpA
-        f.xtcLoLpA = xtcLoLpA
-        f.xtcHiLpA = xtcHiLpA
-        f.xtcTauS = xtcTauS
-        f.spkHalfMeters = spkHalf
-        f.distMeters = dCl
-        f.headOffsetMeters = hx
-        f.xtcCalOffsetSec = calOffS
-        f.xtcHiCpuFade = if (cpuGuard.qualityTier >= 2) 0.35 else 1.0
-        f.punchScale = punchScale
-        f.impactAttackMs = atkMs
-        f.impactBodyMs = bodyMs
-        f.fdnPollLp = fdnPollLp
-        f.sceneRespirationMode = if (isNextOrCustom) cfg.sceneRespiration.index else 0
-        f.liveHeadActive = cfg.liveHeadActive
-        f.liveFaceDetected = cfg.liveFaceDetected
-        f.liveHeadXMeters = hx
-        f.isStereoSpace = (cfg.space == AuraSpaceMode.STEREO)
-        f.immersionNorm = cfg.immersion.toDouble().coerceIn(0.0, 1.0)
-        f.neuralBassDepth = cfg.neuralBassDepth.toDouble().coerceIn(0.0, 1.5)
-        f.neuralVoiceRemix = cfg.neuralVoiceRemix.toDouble().coerceIn(0.0, 1.5)
-
-        val paramAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.008))
-        val strictAbAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.005))
-        val wetRampStep = 1.0 / (sampleRateHz * 0.014).coerceAtLeast(32.0)
-        val targetDryDelay = if (isNextOrCustom) chain.limiter.lookaheadSamples.toDouble() else 0.0
-        // Single-tap fractional delay glide (0.05 samples/sample -> ~40 ms @ 48 kHz): 0.00 dB flat magnitude, zero comb notches
-        val delayGlideStep = 0.05
-        val wetTarget = if (cfg.enabled) 1.0 else 0.0
-        val strictAbRefTarget = if (cfg.strictAbReference) 1.0 else 0.0
-        if (!paramsInitialized) {
-            widthGainSm = widthGain
-            roomMixSm = roomMix
-            rearMixSm = rearMix
-            domeMixSm = domeMix
-            xtcMixSm = xtcMix
-            hrtfXfGainSm = hrtfXfGain
-            hrtfConchaMixSm = hrtfConchaMix
-            subBoostSm = subBoost
-            midGainSm = midGain
-            lookOutGainLinSm = lookOutGainLin
-            deviceEqMixSm = deviceEqMixTarget
-            roomEqMixSm = roomEqMixTarget
-            dolbyEnvGainSm = dolbyEnvGainTarget
-            abGainLinSm = chain.limiter.abGainLin
-            strictAbRefMixSm = strictAbRefTarget
-            wetSmooth = wetTarget
-            dryDelayTap = if (cfg.enabled) targetDryDelay else 0.0
-            lastActiveIsNextOrCustom = isNextOrCustom
-            lastActiveExternal = isExternalEffective
-            latchedConfig = cfg
-            paramsInitialized = true
-        } else if (modeSwitchPhase == 0) {
-            latchedConfig = cfg
-        }
 
         val inEnc = encoding
         val isFloatOut = outEncoding == C.ENCODING_PCM_FLOAT
@@ -1093,7 +1165,7 @@ class AuraNativeDspProcessor(
             telemetryCounter++
             if (telemetryCounter >= telemetryIntervalFrames) {
                 telemetryCounter = 0
-                emitTelemetrySnapshot(isNextOrCustom, cfg, devProfile, lk.label)
+                emitTelemetrySnapshot(isNextOrCustom, cfg, f.deviceProfile, f.look.label)
             }
         }
 
@@ -1346,10 +1418,12 @@ class AuraNativeDspProcessor(
                 proc.updateConfig(DspConfig())
                 proc.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
                 proc.flush()
-                val frames = 1024
+                val frames = 2048
                 val buf = ByteBuffer.allocateDirect(frames * 2 * 4).order(ByteOrder.nativeOrder())
-                for (i in 0 until frames * 2) {
-                    buf.putFloat(0f)
+                for (i in 0 until frames) {
+                    val t = i / 48_000.0
+                    buf.putFloat((0.08 * kotlin.math.sin(2.0 * PI * 440.0 * t)).toFloat())
+                    buf.putFloat((0.06 * kotlin.math.sin(2.0 * PI * 880.0 * t)).toFloat())
                 }
                 buf.flip()
                 proc.queueInput(buf)

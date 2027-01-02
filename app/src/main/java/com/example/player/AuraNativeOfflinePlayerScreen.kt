@@ -145,6 +145,7 @@ fun AuraNativeOfflinePlayerScreen(
     onTelemetryUpdate: (isPlaying: Boolean, abGainDb: Float, abScene: String) -> Unit,
     telemetryCsvLogger: TelemetryCsvLogger,
     onTelemetrySnapshot: (isPlaying: Boolean, snapshot: TelemetrySnapshot) -> Unit,
+    onAudioLatencyChanged: (Float) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -239,6 +240,7 @@ fun AuraNativeOfflinePlayerScreen(
 
     DisposableEffect(dspProcessor, context) {
         dspProcessor.attachAndroidContext(context.applicationContext)
+        onAudioLatencyChanged(115f + dspProcessor.activeLatencyUs / 1000f)
         onDispose {
             dspProcessor.releaseNeuralBackend()
         }
@@ -253,6 +255,7 @@ fun AuraNativeOfflinePlayerScreen(
         uiState.telemetry.isLandscape,
         uiState.telemetry.volumeDb,
     ) {
+        onAudioLatencyChanged(115f + dspProcessor.activeLatencyUs / 1000f)
         dspProcessor.updateConfig(
             AuraNativeDspProcessor.DspConfig.from(
                 settings = uiState.settings,

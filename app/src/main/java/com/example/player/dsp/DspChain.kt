@@ -112,6 +112,7 @@ class DspChain {
         frame.zwickerExcessMask = 0.0
         frame.stftOrchComplex = 0.0
         frame.stftCohObj = 0.0
+        frame.stftObjAzimuth = 0.0
         frame.stageBloom = 0.0
         frame.stemVoice = 0.0
         frame.stemSfx = 0.0
@@ -135,6 +136,8 @@ class DspChain {
         frame.stemLowOverlap = 0.0
         frame.stemVoiceMasking = 0.0
         frame.stemAmbAudio = 0.0
+        frame.stemAmbAudioL = 0.0
+        frame.stemAmbAudioR = 0.0
         frame.stemBassNonVocAudio = 0.0
     }
 
@@ -261,6 +264,7 @@ class DspChain {
             f.stftHarmonicity = stft.stftHarmonicity
             f.stftCoherence = stft.stftCoherence
             f.stftCohObj = stft.stftCohObj
+            f.stftObjAzimuth = stft.stftObjAzimuth
             f.stftSpeakerChange = stft.speakerChangeScore
             f.stftSyllabicMod = stft.stftSyllabicMod
             f.barkSideDuckAvg = stft.barkSideDuckAvg
@@ -293,6 +297,8 @@ class DspChain {
             f.stemLowOverlap = ns.lowOverlap
             f.stemVoiceMasking = ns.voiceMasking
             f.stemAmbAudio = stft.outStemAmb
+            f.stemAmbAudioL = stft.outStemAmbL
+            f.stemAmbAudioR = stft.outStemAmbR
             f.stemBassNonVocAudio = stft.outStemBassNonVoc
             val absIn = kotlin.math.max(kotlin.math.abs(rawL), kotlin.math.abs(rawR))
             quietFloorEnv += (if (absIn > quietFloorEnv) quietFloorAtk else quietFloorRel) * (absIn - quietFloorEnv)
@@ -311,6 +317,7 @@ class DspChain {
             f.stftHarmonicity = 0.0
             f.stftCoherence = 1.0
             f.stftCohObj = 0.0
+            f.stftObjAzimuth = 0.0
             f.stftSpeakerChange = 0.0
             f.stftSyllabicMod = 0.0
             f.barkSideDuckAvg = 0.0
@@ -341,6 +348,8 @@ class DspChain {
             f.stemLowOverlap = 0.0
             f.stemVoiceMasking = 0.0
             f.stemAmbAudio = 0.0
+            f.stemAmbAudioL = 0.0
+            f.stemAmbAudioR = 0.0
             f.stemBassNonVocAudio = 0.0
             f.quietFloorGate = 1.0
             f.stftOlaDelaySamples = 0

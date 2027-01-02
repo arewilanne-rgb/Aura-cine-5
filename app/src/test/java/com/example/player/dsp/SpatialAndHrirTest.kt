@@ -1148,5 +1148,340 @@ class SpatialAndHrirTest {
             sp.shutdownXtcWorker()
         }
     }
+
+    @Test
+    fun stereoDiffuseAmbienceExtractsUncorrelatedLRAndStaysZeroOnMonoVoice() {
+        val stft = StftDialogueAnalyzer().apply { prepare(sampleRate) }
+
+        // 1. Uncorrelated diffuse stereo rain (bandlimited broadband > 250 Hz) -> uncorrelated L/R ambience
+        var seedL = 0x123456789ABCDEFL
+        var seedR = 0x7F4A7C159E3779B9L
+        var lpL = 0.0
+        var lpR = 0.0
+        val hpA = 1.0 - kotlin.math.exp(-2.0 * PI * 320.0 / sampleRate)
+        var sumLL = 0.0
+        var sumRR = 0.0
+        var sumLR = 0.0
+        var count = 0
+        val totalDiffuse = (sampleRate * 0.90).toInt()
+        val measureStart = (sampleRate * 0.45).toInt()
+        for (n in 0 until totalDiffuse) {
+            seedL = seedL * 6364136223846793005L + 1442695040888963407L
+            seedR = seedR * 6364136223846793005L + 1442695040888963407L
+            val wL = (((seedL ushr 33) and 0x7FFFFFFFL).toDouble() / 1073741824.0 - 1.0) * 0.25
+            val wR = (((seedR ushr 33) and 0x7FFFFFFFL).toDouble() / 1073741824.0 - 1.0) * 0.25
+            lpL += hpA * (wL - lpL)
+            lpR += hpA * (wR - lpR)
+            val inL = wL - lpL
+            val inR = wR - lpR
+            stft.pushSample(
+                rawL = inL,
+                rawR = inR,
+                effPlaneSep = 1.0,
+                effAmb = 1.0,
+                voiceSetting = 0.6,
+                prevVocGateSmooth = 0.0,
+                reducedCpuTier = false,
+                sidechainOnly = true,
+                useCovPae = true,
+            )
+            if (n >= measureStart) {
+                val aL = stft.outStemAmbL
+                val aR = stft.outStemAmbR
+                sumLL += aL * aL
+                sumRR += aR * aR
+                sumLR += aL * aR
+                count++
+            }
+        }
+        val rmsL = sqrt(sumLL / count)
+        val rmsR = sqrt(sumRR / count)
+        val corrLR = sumLR / (sqrt(sumLL * sumRR) + 1e-18)
+        assertTrue("Stereo diffuse ambience L must carry energy (rmsL=$rmsL)", rmsL > 1e-3)
+        assertTrue("Stereo diffuse ambience R must carry energy (rmsR=$rmsR)", rmsR > 1e-3)
+        assertTrue("Stereo diffuse ambience L/R must stay uncorrelated (corrLR=$corrLR)", abs(corrLR) < 0.25)
+
+        // 2. Pure centered mono voice (L == R) -> strictly zero stereo ambience leak
+        stft.reset()
+        var maxMonoLeak = 0.0
+        val totalMono = (sampleRate * 0.50).toInt()
+        for (n in 0 until totalMono) {
+            val t = n / sampleRate
+            val v = 0.22 * (0.55 * sin(2.0 * PI * 180.0 * t) +
+                0.35 * sin(2.0 * PI * 540.0 * t) +
+                0.25 * sin(2.0 * PI * 1260.0 * t))
+            stft.pushSample(
+                rawL = v,
+                rawR = v,
+                effPlaneSep = 1.0,
+                effAmb = 1.0,
+                voiceSetting = 0.6,
+                prevVocGateSmooth = 0.85,
+                reducedCpuTier = false,
+                sidechainOnly = true,
+                useCovPae = true,
+            )
+            maxMonoLeak = maxOf(maxMonoLeak, abs(stft.outStemAmbL), abs(stft.outStemAmbR))
+        }
+        assertTrue("Pure mono voice must produce zero stereo ambience leak (max=$maxMonoLeak)", maxMonoLeak < 1e-6)
+
+        // 3. Coherent lateral object azimuth: ILD+ITD Left (> +0.30), Pure ITD 0.4ms Left (> +0.30), ILD+ITD Right (< -0.30)
+        fun runAzimuthProbe(gainL: Double, gainR: Double, delayRSamples: Int, delayLSamples: Int): Double {
+            stft.reset()
+            val delayBuf = DoubleArray(64)
+            var w = 0
+            val dur = (sampleRate * 0.35).toInt()
+            for (n in 0 until dur) {
+                val t = n / sampleRate
+                val s = 0.30 * (0.45 * sin(2.0 * PI * 420.0 * t) +
+                    0.40 * sin(2.0 * PI * 760.0 * t) +
+                    0.35 * sin(2.0 * PI * 1020.0 * t))
+                delayBuf[w] = s
+                val sL = delayBuf[(w - delayLSamples) and 63] * gainL
+                val sR = delayBuf[(w - delayRSamples) and 63] * gainR
+                w = (w + 1) and 63
+                stft.pushSample(
+                    rawL = sL,
+                    rawR = sR,
+                    effPlaneSep = 1.0,
+                    effAmb = 1.0,
+                    voiceSetting = 0.6,
+                    prevVocGateSmooth = 0.0,
+                    reducedCpuTier = false,
+                    sidechainOnly = true,
+                    useCovPae = true,
+                )
+            }
+            return stft.stftObjAzimuth
+        }
+
+        val azLeftIldItd = runAzimuthProbe(gainL = 0.90, gainR = 0.18, delayRSamples = 19, delayLSamples = 0)
+        val azLeftPureItd = runAzimuthProbe(gainL = 0.70, gainR = 0.70, delayRSamples = 19, delayLSamples = 0)
+        val azRightIldItd = runAzimuthProbe(gainL = 0.18, gainR = 0.90, delayRSamples = 0, delayLSamples = 19)
+        assertTrue("Coherent Left object (ILD+ITD) must track positive azimuth (got $azLeftIldItd)", azLeftIldItd > 0.30)
+        assertTrue("Coherent Left object (pure 0.4ms ITD) must track positive azimuth (got $azLeftPureItd)", azLeftPureItd > 0.30)
+        assertTrue("Coherent Right object (ILD+ITD) must track negative azimuth (got $azRightIldItd)", azRightIldItd < -0.30)
+    }
+
+    @Test
+    fun velvetNoiseAllPassDecorrelatorHasFlatEnergyLowCorrelationAndZeroMonoLeak() {
+        val sp = Spatial().apply { prepare(sampleRate) }
+
+        // 1. Tap structure: 32 taps, exact unit energy on L & R, zero L/R sample-index collision
+        val nTaps = sp.vndTapCount()
+        assertEquals(32, nTaps)
+        var energyL = 0.0
+        var energyR = 0.0
+        for (i in 0 until nTaps) {
+            val gL = sp.vndGainL(i)
+            val gR = sp.vndGainR(i)
+            energyL += gL * gL
+            energyR += gR * gR
+            assertTrue("Velvet-noise L/R taps must not collide at index $i", sp.vndTapL(i) != sp.vndTapR(i))
+        }
+        assertEquals("Velvet-noise L energy must be unit-normalized", 1.0, energyL, 1e-4)
+        assertEquals("Velvet-noise R energy must be unit-normalized", 1.0, energyR, 1e-4)
+
+        // 2. Diffuse stereo excitation -> low L/R correlation in Plan 3 output
+        val f = DspFrame().apply {
+            sampleRateHz = sampleRate
+            calMode = AuraCalMode.NEXT
+            isNextOrCustom = true
+            isExternalEffective = false
+            isLandscape = true
+            deviceProfile = DeviceProfileSpec.TAB_S8_ULTRA
+            roomMixSm = 0.55
+            fdnCpuFade = 1.0
+            xtcCpuFade = 0.0
+            xtcMixSm = 0.0
+            quietFloorGate = 1.0
+            stemAmb = 0.85
+            stemAmbDiffSimult = 0.80
+            stemAmbMaskDiffuse = 0.85
+            stftOlaDelaySamples = 1024
+            dlgPriorityMul = 1.0
+            fdnPollLp = 0.36
+        }
+        var seedL = 0x517CC1B727220A95L
+        var seedR = 0x2545F4914F6CDD1DL
+        var sumLL = 0.0
+        var sumRR = 0.0
+        var sumLR = 0.0
+        var count = 0
+        val dur = (sampleRate * 0.55).toInt()
+        val startMeasure = (sampleRate * 0.25).toInt()
+        for (n in 0 until dur) {
+            seedL = seedL * 6364136223846793005L + 1442695040888963407L
+            seedR = seedR * 6364136223846793005L + 1442695040888963407L
+            val aL = (((seedL ushr 33) and 0x7FFFFFFFL).toDouble() / 1073741824.0 - 1.0) * 0.22
+            val aR = (((seedR ushr 33) and 0x7FFFFFFFL).toDouble() / 1073741824.0 - 1.0) * 0.22
+            f.stemAmbAudioL = aL
+            f.stemAmbAudioR = aR
+            f.stemAmbAudio = 0.5 * (aL - aR)
+            f.side = 0.5 * (aL - aR)
+            f.sideSpatial = f.side
+            f.sideOut = f.side
+            sp.process(f)
+            if (n >= startMeasure) {
+                sumLL += f.fdnSigL * f.fdnSigL
+                sumRR += f.fdnSigR * f.fdnSigR
+                sumLR += f.fdnSigL * f.fdnSigR
+                count++
+            }
+        }
+        val rmsL = sqrt(sumLL / count)
+        val rmsR = sqrt(sumRR / count)
+        val corrLR = sumLR / (sqrt(sumLL * sumRR) + 1e-18)
+        assertTrue("Plan 3 Velvet+FDN L must be active on diffuse ambience (rmsL=$rmsL)", rmsL > 1e-3)
+        assertTrue("Plan 3 Velvet+FDN R must be active on diffuse ambience (rmsR=$rmsR)", rmsR > 1e-3)
+        assertTrue("Plan 3 Velvet+FDN L/R correlation must stay low (corrLR=$corrLR)", abs(corrLR) < 0.25)
+
+        // 3. Pure centered mono voice -> zero leak into FDN/Velvet-Noise
+        sp.reset()
+        f.stemAmb = 0.0; f.stemAmbDiffSimult = 0.0; f.stemAmbMaskDiffuse = 0.0
+        f.stemVoice = 0.92; f.vocGateSmooth = 0.90; f.stftVocGate = 0.90
+        f.stemAmbAudio = 0.0; f.stemAmbAudioL = 0.0; f.stemAmbAudioR = 0.0
+        f.side = 0.0; f.sideSpatial = 0.0; f.sideOut = 0.0
+        var maxMonoFdn = 0.0
+        for (n in 0 until 8_000) {
+            val v = 0.30 * sin(2.0 * PI * 440.0 * n / sampleRate)
+            f.mid = v; f.midOut = v; f.sigL = v; f.sigR = v
+            sp.process(f)
+            maxMonoFdn = maxOf(maxMonoFdn, abs(f.fdnSigL), abs(f.fdnSigR))
+        }
+        assertTrue("Mono voice must have zero Velvet-Noise/FDN leak (max=$maxMonoFdn)", maxMonoFdn < 1e-9)
+
+        // 4. Discrete 5.1 FC alone -> strictly zero bleed into FDN/Velvet-Noise
+        sp.reset()
+        f.hasDiscreteMultichannel = true
+        f.frontL = 0.0; f.frontR = 0.0; f.surL = 0.0; f.surR = 0.0
+        f.side = 0.0; f.sideSpatial = 0.0; f.sideOut = 0.0
+        f.stemAmb = 0.80; f.stemAmbAudioL = 0.25; f.stemAmbAudioR = -0.25
+        var maxFcFdn = 0.0
+        for (n in 0 until 8_000) {
+            val fc = 0.35 * sin(2.0 * PI * 620.0 * n / sampleRate)
+            f.fc = fc; f.mid = fc; f.midOut = fc
+            sp.process(f)
+            maxFcFdn = maxOf(maxFcFdn, abs(f.fdnSigL), abs(f.fdnSigR))
+        }
+        assertTrue("Discrete 5.1 FC alone must have strictly zero FDN/Velvet-Noise bleed (max=$maxFcFdn)", maxFcFdn < 1e-9)
+    }
+
+    @Test
+    fun hybridXtcHighPresenceStaysBoundedAndPreservesOffScreenWidthAndHeadShadow() {
+        val sp = Spatial().apply { prepare(sampleRate) }
+
+        fun makeFrame(
+            headX: Double,
+            ildHiL: Double,
+            ildHiR: Double,
+            stemAmbVal: Double,
+            stemSfxVal: Double,
+            cohObj: Double,
+            objAz: Double,
+        ): DspFrame = DspFrame().apply {
+            sampleRateHz = sampleRate
+            calMode = AuraCalMode.NEXT
+            isNextOrCustom = true
+            isExternalEffective = false
+            isLandscape = true
+            deviceProfile = DeviceProfileSpec.TAB_S8_ULTRA
+            distMeters = 0.55
+            spkHalfMeters = 0.163
+            headOffsetMeters = headX
+            xtcMixSm = 0.82
+            xtcCpuFade = 1.0
+            xtcHiCpuFade = 1.0
+            xtcIldL = 1.0; xtcIldR = 1.0
+            xtcIldLoL = 1.0; xtcIldLoR = 1.0
+            xtcIldHiL = ildHiL; xtcIldHiR = ildHiR
+            quietFloorGate = 1.0
+            stemAmb = stemAmbVal
+            stemSfx = stemSfxVal
+            stftCohObj = cohObj
+            stftObjAzimuth = objAz
+        }
+
+        // 1. High-drive 3.2 kHz with off-center head (+14 cm): bounded <= sat knee & asymmetric head-shadow preserved
+        val fShadow = makeFrame(
+            headX = 0.14,
+            ildHiL = 1.32,
+            ildHiR = 0.72,
+            stemAmbVal = 0.0,
+            stemSfxVal = 0.45,
+            cohObj = 0.65,
+            objAz = 0.0,
+        )
+        var peakHi = 0.0
+        var sqL = 0.0
+        var sqR = 0.0
+        var cnt = 0
+        for (n in 0 until 4_000) {
+            val s = 0.45 * sin(2.0 * PI * 3200.0 * n / sampleRate)
+            fShadow.side = s; fShadow.sideSpatial = s; fShadow.sideOut = s
+            sp.process(fShadow)
+            peakHi = maxOf(peakHi, abs(fShadow.xtcAddL), abs(fShadow.xtcAddR))
+            if (n >= 1_500) {
+                sqL += fShadow.xtcAddL * fShadow.xtcAddL
+                sqR += fShadow.xtcAddR * fShadow.xtcAddR
+                cnt++
+            }
+        }
+        val rmsShadowL = sqrt(sqL / cnt)
+        val rmsShadowR = sqrt(sqR / cnt)
+        assertTrue(
+            "Hybrid XTC HF presence must stay bounded <= XTC_OUT_SAT_KNEE (peak=$peakHi)",
+            peakHi <= DspTuning.L5_SideAndSpatial.XTC_OUT_SAT_KNEE + 1e-6,
+        )
+        assertTrue("Hybrid XTC must maintain off-screen 3.2 kHz presence (rmsL=$rmsShadowL)", rmsShadowL > 0.05)
+        assertTrue(
+            "Hybrid XTC must preserve spherical head-shadow asymmetry at +14 cm (L=$rmsShadowL vs R=$rmsShadowR)",
+            rmsShadowL > rmsShadowR * 1.40,
+        )
+
+        // 2. DirAC modulation: coherent lateral SFX (900 Hz) drives stronger dipole than pure diffuse ambience,
+        //    and positive azimuth micro-steers 3.2 kHz presence toward Left.
+        sp.reset()
+        val fDiff = makeFrame(0.0, 1.0, 1.0, stemAmbVal = 0.85, stemSfxVal = 0.0, cohObj = 0.05, objAz = 0.0)
+        var diffSq = 0.0
+        for (n in 0 until 3_000) {
+            val s = 0.25 * sin(2.0 * PI * 900.0 * n / sampleRate)
+            fDiff.side = s; fDiff.sideSpatial = s; fDiff.sideOut = s
+            sp.process(fDiff)
+            if (n >= 1_200) diffSq += fDiff.xtcAddL * fDiff.xtcAddL
+        }
+        sp.reset()
+        val fSfx = makeFrame(0.0, 1.0, 1.0, stemAmbVal = 0.0, stemSfxVal = 0.85, cohObj = 0.80, objAz = 0.80)
+        var sfxSq = 0.0
+        for (n in 0 until 3_000) {
+            val s = 0.25 * sin(2.0 * PI * 900.0 * n / sampleRate)
+            fSfx.side = s; fSfx.sideSpatial = s; fSfx.sideOut = s
+            sp.process(fSfx)
+            if (n >= 1_200) sfxSq += fSfx.xtcAddL * fSfx.xtcAddL
+        }
+        assertTrue(
+            "Coherent lateral SFX must drive stronger XTC dipole than pure diffuse ambience (sfx=${sqrt(sfxSq)} vs diff=${sqrt(diffSq)})",
+            sfxSq > diffSq * 1.25,
+        )
+
+        sp.reset()
+        val fAz = makeFrame(0.0, 1.0, 1.0, stemAmbVal = 0.0, stemSfxVal = 0.30, cohObj = 0.80, objAz = 0.85)
+        var azSqL = 0.0
+        var azSqR = 0.0
+        for (n in 0 until 3_000) {
+            val s = 0.25 * sin(2.0 * PI * 3200.0 * n / sampleRate)
+            fAz.side = s; fAz.sideSpatial = s; fAz.sideOut = s
+            sp.process(fAz)
+            if (n >= 1_200) {
+                azSqL += fAz.xtcAddL * fAz.xtcAddL
+                azSqR += fAz.xtcAddR * fAz.xtcAddR
+            }
+        }
+        assertTrue(
+            "DirAC positive Left azimuth must micro-steer 3.2 kHz ILD presence toward Left (L=${sqrt(azSqL)} vs R=${sqrt(azSqR)})",
+            azSqL > azSqR * 1.08,
+        )
+    }
 }
+
 

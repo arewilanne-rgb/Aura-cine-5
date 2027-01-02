@@ -66,14 +66,19 @@ class Limiter : DspStage {
     private var roomDelaySamplesL = 0
     private var roomDelaySamplesR = 0
     private var roomEqDirty = true
+    private var lastRoomEqLeftRef: List<Float>? = null
+    private var lastRoomEqRightRef: List<Float>? = null
+    private var lastRoomEqTrimDb: Float = Float.NaN
+    private var lastRoomEqDelayUs: Float = Float.NaN
+    private var lastRoomEqFs: Double = -1.0
     var hasNonZeroRoomEq: Boolean = false
         private set
 
-    // Mixed-Phase 64-tap excess-phase inverse FIR (speakers-only, zero-alloc circular buffer; empty = exact 0.00e+0 bypass)
+    // Mixed-Phase 64-tap excess-phase inverse FIR (speakers-only, zero-alloc double-length mirror ring; empty = exact 0.00e+0 bypass)
     private val roomPhaseFirL = DoubleArray(64)
     private val roomPhaseFirR = DoubleArray(64)
-    private val roomPhaseBufL = DoubleArray(64)
-    private val roomPhaseBufR = DoubleArray(64)
+    private val roomPhaseBufL = DoubleArray(128)
+    private val roomPhaseBufR = DoubleArray(128)
     private var roomPhaseW = 0
     private var roomPhaseAsym = false
     private var lastRoomPhaseLeftRef: List<Float>? = null
@@ -139,6 +144,7 @@ class Limiter : DspStage {
     private val kwHpfRef = StereoBiquad()
     private val kwShelfProc = StereoBiquad()
     private val kwHpfProc = StereoBiquad()
+    private var kwActiveLast = false
 
     private var sampleRateHz = 48000.0
     private var shareAtk = 0.04
@@ -229,6 +235,7 @@ class Limiter : DspStage {
     private var inPwrSlow = 1e-9
     private var phrasePkFast = 0.0
     private var phrasePwrSlow = 1e-9
+    private var dryDecimCnt = 0
     private var dirPwrSlow = 1e-9
     private var ambPwrSlow = 1e-12
     private var outPkFast = 0.0
@@ -237,12 +244,18 @@ class Limiter : DspStage {
     private val tpHistL = DoubleArray(8)
     private val tpHistR = DoubleArray(8)
     private var tpHistW = 0
+    private var laTpHotCountdown = 0
+    private var tpOutHotCountdown = 0
+    private var tmpOutL = 0.0
+    private var tmpOutR = 0.0
     private var corrLR = 0.0; private var corrLL = 1e-12; private var corrRR = 1e-12
     private var corrMid = 1e-12; private var corrSide = 0.0
 
     companion object {
         // Exact -1.000 dBTP linear ceiling (10^(-1/20)) sourced from DspTuning.L7_HeadroomAndFatigue
         private const val TRUE_PEAK_CEIL = DspTuning.L7_HeadroomAndFatigue.TRUE_PEAK_CEIL_LIN
+        // Safe exact short-circuit threshold: Hann-sinc 8-tap L1 norm (~1.31) * 0.54 = 0.707 < TRUE_PEAK_CEIL (0.875)
+        private const val LA_TP_SAFE_SKIP = 0.54
     }
 
     private fun buildTruePeak4xPolyphaseKernels() {
@@ -265,21 +278,24 @@ class Limiter : DspStage {
         fillPhase(0.75, tpC75)
     }
 
-    /** Evaluates true 4x oversampled peak across integer sample x[n-3] and inter-sample phases 0.25, 0.50, 0.75. */
+    /** Evaluates true 4x oversampled peak across integer sample x[n-3] and inter-sample phases 0.25, 0.50, 0.75 (unrolled). */
     private fun evalTruePeak4x(hist: DoubleArray, latestIdx: Int): Double {
-        var p25 = 0.0
-        var p50 = 0.0
-        var p75 = 0.0
+        val c25 = tpC25
+        val c50 = tpC50
+        val c75 = tpC75
         // j=0 is oldest sample (latestIdx - 7), j=7 is newest sample (latestIdx)
-        for (j in 0 until 8) {
-            val s = hist[(latestIdx - 7 + j) and 7]
-            p25 += tpC25[j] * s
-            p50 += tpC50[j] * s
-            p75 += tpC75[j] * s
-        }
-        val midSample = hist[(latestIdx - 3) and 7]
-        val prevMidSample = hist[(latestIdx - 4) and 7]
-        val intPk = max(abs(midSample), abs(prevMidSample))
+        val s0 = hist[(latestIdx - 7) and 7]
+        val s1 = hist[(latestIdx - 6) and 7]
+        val s2 = hist[(latestIdx - 5) and 7]
+        val s3 = hist[(latestIdx - 4) and 7]
+        val s4 = hist[(latestIdx - 3) and 7]
+        val s5 = hist[(latestIdx - 2) and 7]
+        val s6 = hist[(latestIdx - 1) and 7]
+        val s7 = hist[latestIdx]
+        val p25 = c25[0] * s0 + c25[1] * s1 + c25[2] * s2 + c25[3] * s3 + c25[4] * s4 + c25[5] * s5 + c25[6] * s6 + c25[7] * s7
+        val p50 = c50[0] * s0 + c50[1] * s1 + c50[2] * s2 + c50[3] * s3 + c50[4] * s4 + c50[5] * s5 + c50[6] * s6 + c50[7] * s7
+        val p75 = c75[0] * s0 + c75[1] * s1 + c75[2] * s2 + c75[3] * s3 + c75[4] * s4 + c75[5] * s5 + c75[6] * s6 + c75[7] * s7
+        val intPk = max(abs(s4), abs(s3))
         val interPk = max(abs(p50), max(abs(p25), abs(p75)))
         return max(intPk, interPk)
     }
@@ -415,6 +431,7 @@ class Limiter : DspStage {
         deboxEnv = 0.0; deboxBodyEnv = 0.0; deboxCutSm = 0.0
         kwShelfRef.resetState(); kwHpfRef.resetState()
         kwShelfProc.resetState(); kwHpfProc.resetState()
+        kwActiveLast = false
         shareLowSm = 1.0; shareMidSm = 1.0; shareHighSm = 1.0; lowTrimSm = 1.0; crestGuardSm = 1.0; shareAmbSm = 1.0; shareGeoSm = 1.0; bbShareSm = 1.0
         climaxBonusSm = 0.0
         dcPrevInL = 0.0; dcPrevOutL = 0.0; dcPrevInR = 0.0; dcPrevOutR = 0.0
@@ -423,6 +440,7 @@ class Limiter : DspStage {
         laTgtBuf.fill(1.0)
         laWrite = 0
         laHistL.fill(0.0); laHistR.fill(0.0); laHistW = 0
+        laTpHotCountdown = 0; tpOutHotCountdown = 0
         dqHead = 0; dqTail = 0; laSampleCounter = 0L
         refKPowerByMode.fill(1e-6)
         procKPowerByMode.fill(1e-6)
@@ -430,7 +448,8 @@ class Limiter : DspStage {
         refInstPowerSmooth = 1e-6
         abQuietReliefSm = 0.0
         abGainDbSmooth = 0.0; abGainLin = 1.0
-        inPkFast = 0.0; inPwrSlow = 1e-9; phrasePkFast = 0.0; phrasePwrSlow = 1e-9; dirPwrSlow = 1e-9; ambPwrSlow = 1e-12
+        inPkFast = 0.0; inPwrSlow = 1e-9; phrasePkFast = 0.0; phrasePwrSlow = 1e-9; dryDecimCnt = 0
+        dirPwrSlow = 1e-9; ambPwrSlow = 1e-12
         outPkFast = 0.0; outPwrSlow = 1e-9
         tpMax = 0.0; tpHistL.fill(0.0); tpHistR.fill(0.0); tpHistW = 0
         corrLR = 0.0; corrLL = 1e-12; corrRR = 1e-12; corrMid = 1e-12; corrSide = 0.0
@@ -460,6 +479,11 @@ class Limiter : DspStage {
         lrGainTrimDb: Float = 0f,
         lrDelayMicros: Float = 0f,
     ) {
+        if (!roomEqDirty && leftBandsDb === lastRoomEqLeftRef && rightBandsDb === lastRoomEqRightRef &&
+            lrGainTrimDb == lastRoomEqTrimDb && lrDelayMicros == lastRoomEqDelayUs && sampleRateHz == lastRoomEqFs
+        ) {
+            return
+        }
         val newCount = if (leftBandsDb.size == 9 || rightBandsDb.size == 9) 9 else 5
         var changed = roomEqDirty || (newCount != activeRoomEqCount)
         activeRoomEqCount = newCount
@@ -520,6 +544,11 @@ class Limiter : DspStage {
         if (changed) {
             applyRoomEqCoefficients()
         }
+        lastRoomEqLeftRef = leftBandsDb
+        lastRoomEqRightRef = rightBandsDb
+        lastRoomEqTrimDb = lrGainTrimDb
+        lastRoomEqDelayUs = lrDelayMicros
+        lastRoomEqFs = sampleRateHz
     }
 
     /** Configures the 64-tap mixed-phase excess-phase inverse FIR (empty = exact 0.00e+0 bypass). */
@@ -658,12 +687,15 @@ class Limiter : DspStage {
     fun trackDryInput(rawL: Double, rawR: Double, frame: DspFrame) {
         val dryInAbs = max(abs(rawL), abs(rawR))
         val dryInPwr = 0.5 * (rawL * rawL + rawR * rawR)
+        val newPeak = dryInAbs > inPkFast || dryInAbs > phrasePkFast
         inPkFast = if (dryInAbs > inPkFast) dryInAbs else inPkFast + pkDecayAlpha * (dryInAbs - inPkFast)
         inPwrSlow += slowAlpha * (dryInPwr - inPwrSlow)
-        frame.inCrestDbLive = 20.0 * log10((inPkFast / sqrt(inPwrSlow + 1e-12)).coerceIn(1.0, 24.0))
         phrasePkFast = if (dryInAbs > phrasePkFast) dryInAbs else phrasePkFast + phrasePkDecayAlpha * (dryInAbs - phrasePkFast)
         phrasePwrSlow += phraseSlowAlpha * (dryInPwr - phrasePwrSlow)
-        frame.phraseCrestDbLive = 20.0 * log10((phrasePkFast / sqrt(phrasePwrSlow + 1e-12)).coerceIn(1.0, 24.0))
+        if ((dryDecimCnt++ and 15) == 0 || newPeak) {
+            frame.inCrestDbLive = 20.0 * log10((inPkFast / sqrt(inPwrSlow + 1e-12)).coerceIn(1.0, 24.0))
+            frame.phraseCrestDbLive = 20.0 * log10((phrasePkFast / sqrt(phrasePwrSlow + 1e-12)).coerceIn(1.0, 24.0))
+        }
     }
 
     override fun process(frame: DspFrame) {
@@ -828,68 +860,15 @@ class Limiter : DspStage {
             }
         }
 
-        // Up to 9-band Asymmetric L/R Room Auto-EQ + L/R trim + micro-delay + 64-tap Mixed-Phase FIR (speakers-only, 0-diff bypass on headphones or off)
+        // Up to 9-band Asymmetric L/R Room Auto-EQ + L/R trim + micro-delay + 64-tap Mixed-Phase FIR (speakers-only)
+        tmpOutL = outL
+        tmpOutR = outR
         if (frame.roomEqMixSm > 1e-4 && (hasNonZeroRoomEq || hasRoomPhaseFir) && !frame.isExternalEffective) {
-            roomEqWasActive = true
-            var rEqL = outL
-            var rEqR = outR
-            if (hasNonZeroRoomEq) {
-                for (i in 0 until activeRoomEqCount) {
-                    if (abs(configuredRoomEqLeftDb[i]) > 0.03) {
-                        rEqL = roomEqLeft[i].process(rEqL)
-                    }
-                    if (abs(configuredRoomEqRightDb[i]) > 0.03) {
-                        rEqR = roomEqRight[i].process(rEqR)
-                    }
-                }
-                rEqL *= roomGainTrimL
-                rEqR *= roomGainTrimR
-                if (roomDelaySamplesL > 0 || roomDelaySamplesR > 0) {
-                    roomDelayBufL[roomDelayW] = rEqL
-                    roomDelayBufR[roomDelayW] = rEqR
-                    if (roomDelaySamplesL > 0) rEqL = roomDelayBufL[(roomDelayW - roomDelaySamplesL) and 255]
-                    if (roomDelaySamplesR > 0) rEqR = roomDelayBufR[(roomDelayW - roomDelaySamplesR) and 255]
-                    roomDelayW = (roomDelayW + 1) and 255
-                }
-            }
-            if (hasRoomPhaseFir) {
-                val pw = roomPhaseW
-                roomPhaseBufL[pw] = rEqL
-                roomPhaseBufR[pw] = rEqR
-                var accL = 0.0
-                var accR = 0.0
-                if (roomPhaseAsym) {
-                    for (k in 0 until 64) {
-                        val idx = (pw - k) and 63
-                        accL += roomPhaseFirL[k] * roomPhaseBufL[idx]
-                        accR += roomPhaseFirR[k] * roomPhaseBufR[idx]
-                    }
-                } else {
-                    for (k in 0 until 64) {
-                        val idx = (pw - k) and 63
-                        val tap = roomPhaseFirL[k]
-                        accL += tap * roomPhaseBufL[idx]
-                        accR += tap * roomPhaseBufR[idx]
-                    }
-                }
-                roomPhaseW = (pw + 1) and 63
-                rEqL = accL
-                rEqR = accR
-            }
-            outL += frame.roomEqMixSm * (rEqL - outL)
-            outR += frame.roomEqMixSm * (rEqR - outR)
+            applyRoomEqAndPhaseFir(frame)
+            outL = tmpOutL
+            outR = tmpOutR
         } else if (roomEqWasActive) {
-            for (i in 0 until 9) {
-                roomEqLeft[i].resetState()
-                roomEqRight[i].resetState()
-            }
-            roomDelayBufL.fill(0.0)
-            roomDelayBufR.fill(0.0)
-            roomDelayW = 0
-            roomPhaseBufL.fill(0.0)
-            roomPhaseBufR.fill(0.0)
-            roomPhaseW = 0
-            roomEqWasActive = false
+            resetRoomEqState()
         }
 
         // Physical surface boundary EQ (Next/Custom built-in speakers only; exact 0.00e+0 bypass on NEUTRAL/headphones/V66/CURRENT)
@@ -912,10 +891,99 @@ class Limiter : DspStage {
             surfaceEqWasActive = false
         }
 
-        // [LOOP 7] Long-Duration Ear-Fatigue Shield Suite (Next/Custom only; strictly 0.00 dB on V66/CURRENT)
+        // [LOOP 7] Long-Duration Ear-Fatigue Shield Suite (extracted to keep process() compact for JVM/ART JIT)
+        tmpOutL = outL
+        tmpOutR = outR
+        applyFatigueShield(frame)
+
+        // [LOOP 6] BS.1770-4 K-Weighting + DC Blocker + 1.50 ms Lookahead 4x True-Peak Limiter
+        applyBs1770AndLookahead(frame)
+    }
+
+    private fun resetRoomEqState() {
+        for (i in 0 until 9) {
+            roomEqLeft[i].resetState()
+            roomEqRight[i].resetState()
+        }
+        roomDelayBufL.fill(0.0)
+        roomDelayBufR.fill(0.0)
+        roomDelayW = 0
+        roomPhaseBufL.fill(0.0)
+        roomPhaseBufR.fill(0.0)
+        roomPhaseW = 0
+        roomEqWasActive = false
+    }
+
+    private fun applyRoomEqAndPhaseFir(frame: DspFrame) {
+        roomEqWasActive = true
+        var rEqL = tmpOutL
+        var rEqR = tmpOutR
+        if (hasNonZeroRoomEq) {
+            for (i in 0 until activeRoomEqCount) {
+                if (abs(configuredRoomEqLeftDb[i]) > 0.03) {
+                    rEqL = roomEqLeft[i].process(rEqL)
+                }
+                if (abs(configuredRoomEqRightDb[i]) > 0.03) {
+                    rEqR = roomEqRight[i].process(rEqR)
+                }
+            }
+            rEqL *= roomGainTrimL
+            rEqR *= roomGainTrimR
+            if (roomDelaySamplesL > 0 || roomDelaySamplesR > 0) {
+                roomDelayBufL[roomDelayW] = rEqL
+                roomDelayBufR[roomDelayW] = rEqR
+                if (roomDelaySamplesL > 0) rEqL = roomDelayBufL[(roomDelayW - roomDelaySamplesL) and 255]
+                if (roomDelaySamplesR > 0) rEqR = roomDelayBufR[(roomDelayW - roomDelaySamplesR) and 255]
+                roomDelayW = (roomDelayW + 1) and 255
+            }
+        }
+        if (hasRoomPhaseFir) {
+            val pw = roomPhaseW
+            val bufL = roomPhaseBufL
+            val bufR = roomPhaseBufR
+            bufL[pw] = rEqL; bufL[pw + 64] = rEqL
+            bufR[pw] = rEqR; bufR[pw + 64] = rEqR
+            val base = pw + 64
+            val firL = roomPhaseFirL
+            var accL0 = 0.0; var accL1 = 0.0
+            var accR0 = 0.0; var accR1 = 0.0
+            if (roomPhaseAsym) {
+                val firR = roomPhaseFirR
+                var k = 0
+                while (k < 64) {
+                    val b = base - k
+                    accL0 += firL[k] * bufL[b] + firL[k + 1] * bufL[b - 1]
+                    accL1 += firL[k + 2] * bufL[b - 2] + firL[k + 3] * bufL[b - 3]
+                    accR0 += firR[k] * bufR[b] + firR[k + 1] * bufR[b - 1]
+                    accR1 += firR[k + 2] * bufR[b - 2] + firR[k + 3] * bufR[b - 3]
+                    k += 4
+                }
+            } else {
+                var k = 0
+                while (k < 64) {
+                    val b = base - k
+                    val t0 = firL[k]; val t1 = firL[k + 1]; val t2 = firL[k + 2]; val t3 = firL[k + 3]
+                    accL0 += t0 * bufL[b] + t1 * bufL[b - 1]
+                    accL1 += t2 * bufL[b - 2] + t3 * bufL[b - 3]
+                    accR0 += t0 * bufR[b] + t1 * bufR[b - 1]
+                    accR1 += t2 * bufR[b - 2] + t3 * bufR[b - 3]
+                    k += 4
+                }
+            }
+            roomPhaseW = (pw + 1) and 63
+            rEqL = accL0 + accL1
+            rEqR = accR0 + accR1
+        }
+        tmpOutL += frame.roomEqMixSm * (rEqL - tmpOutL)
+        tmpOutR += frame.roomEqMixSm * (rEqR - tmpOutR)
+    }
+
+    private fun applyFatigueShield(frame: DspFrame) {
+        val l7 = DspTuning.L7_HeadroomAndFatigue
+        var outL = tmpOutL
+        var outR = tmpOutR
         // Strict cumulative 2.5-7 kHz attenuation budget: <= -4.0 dB (0.369) on speakers, <= -3.0 dB (0.292) on headphones.
         if (frame.isNextOrCustom) {
-            // Surgical 5.0 kHz "Bite" Guard (Q=1.4, max -2.2 dB only on abnormal HF/mid ratio; 0 dB on 1 kHz/calm speech)
             val bL = biteBand.processL(outL)
             val bR = biteBand.processR(outR)
             val mRefL = biteMidRef.processL(outL)
@@ -938,7 +1006,6 @@ class Limiter : DspStage {
                 smoothStep(0.075, 0.18, biteEnv)
             biteCutSm += (if (biteTgt > biteCutSm) biteAtk else biteRel) * (biteTgt - biteCutSm)
 
-            // Cumulative fatigue dose integrator (tau_up = 30 s, tau_down = 18 s) fused with sfHarshAssist above -18 dBFS in 2.2-5.8 kHz
             val doseExc = max(fatigueSlowEnv, max(fatigueHpSlowEnv, biteEnv * 0.90))
             val doseTgt = smoothStep(l7.DOSE_REF_LIN, l7.DOSE_REF_LIN * 2.4, doseExc)
             fatigueDose += (if (doseTgt > fatigueDose) doseUpAlpha else doseDownAlpha) * (doseTgt - fatigueDose)
@@ -948,7 +1015,6 @@ class Limiter : DspStage {
             val rawDoseCut = l7.DOSE_MAX_TILT_CUT * fusedDose
 
             if (!frame.isExternalEffective) {
-                // Speakers: <44 Hz cone excursion guard + 3.1 kHz glare shield + 5 kHz bite + 30 s dose under strict -4.0 dB cap
                 excLpL += excLpA * (outL - excLpL)
                 excLpR += excLpA * (outR - excLpR)
                 val excAbs = max(abs(excLpL), abs(excLpR))
@@ -963,7 +1029,6 @@ class Limiter : DspStage {
                 val fL = fatigueBand.processL(outL)
                 val fR = fatigueBand.processR(outR)
                 val fMid = 0.5 * (fL + fR)
-                // Weight toward frontal glare (Mid) so pure off-screen 3D Side cues stay un-dulled
                 val fAbs = max(abs(fMid), 0.72 * max(abs(fL), abs(fR)))
                 fatigueFastEnv += (if (fAbs > fatigueFastEnv) fatigueFastAtk else fatigueFastRel) * (fAbs - fatigueFastEnv)
                 fatigueSlowEnv += (if (fAbs > fatigueSlowEnv) fatigueSlowAtk else fatigueSlowRel) * (fAbs - fatigueSlowEnv)
@@ -976,7 +1041,6 @@ class Limiter : DspStage {
                     )
                 fatigueShieldSm += (if (shieldTgt > fatigueShieldSm) fatigueFastAtk else fatigueFastRel) * (shieldTgt - fatigueShieldSm)
 
-                // Adaptive ratio-driven 1.95 kHz tablet de-box (opens on dense boxy crowd congestion, protects clean bright voices)
                 val l5 = DspTuning.L5_SideAndSpatial
                 val dL = deboxBand.processL(outL)
                 val dR = deboxBand.processR(outR)
@@ -994,7 +1058,6 @@ class Limiter : DspStage {
                     smoothStep(0.035, 0.095, deboxEnv)
                 deboxCutSm += (if (deboxTgt > deboxCutSm) deboxAtk else deboxRel) * (deboxTgt - deboxCutSm)
 
-                // Enforce strict <= -4.00 dB (0.365) cumulative 2.5-7 kHz anti-fatigue cut budget on speakers (incl. debox skirt)
                 val cumSpkRaw = fatigueShieldSm + biteCutSm + rawDoseCut + 0.55 * deboxCutSm
                 val spkBudgetScale = if (cumSpkRaw > l7.MAX_CUMULATIVE_FATIGUE_CUT_SPK) {
                     l7.MAX_CUMULATIVE_FATIGUE_CUT_SPK / cumSpkRaw
@@ -1018,7 +1081,6 @@ class Limiter : DspStage {
                     outR -= effDeboxSpk * dR
                 }
 
-                // Gentle >3 kHz cumulative dose softening (within strict -4.0 dB speaker budget)
                 doseTiltLpL += doseTiltLpA * (outL - doseTiltLpL)
                 doseTiltLpR += doseTiltLpA * (outR - doseTiltLpR)
                 if (effDoseSpk > 1e-4) {
@@ -1026,7 +1088,6 @@ class Limiter : DspStage {
                     outR -= effDoseSpk * (outR - doseTiltLpR)
                 }
 
-                // Silky >10 kHz air sheen on calm/intimate scenes (smoothly slewed on mode changes, eases off during glare & black silence)
                 val airTgt = l7.CALM_AIR_MAX_MIX * frame.quietFloorGate * (1.0 - smoothStep(0.03, 0.18, effFatSpk)) * (1.0 - 0.65 * fatigueDose)
                 calmAirMixSm += fatigueFastRel * (airTgt - calmAirMixSm)
                 val airL = calmAirBand.processL(outL)
@@ -1038,7 +1099,6 @@ class Limiter : DspStage {
                 fatigueHpFastEnv *= 0.98; fatigueHpSlowEnv *= 0.98; fatigueHpShieldSm *= 0.98
                 deessEnvL *= 0.98; deessEnvR *= 0.98; deessDuckL *= 0.98; deessDuckR *= 0.98
             } else {
-                // Headphones: 3.4 kHz presence fatigue shield (+2 dB threshold, -2.5 dB max) + 5 kHz bite + 30 s dose under strict -3.0 dB cap + stereo L/R 6.6 kHz de-esser
                 val hpL = fatigueHpBand.processL(outL)
                 val hpR = fatigueHpBand.processR(outR)
                 val hpAbs = max(abs(hpL), abs(hpR))
@@ -1053,8 +1113,6 @@ class Limiter : DspStage {
                     )
                 fatigueHpShieldSm += (if (hpTgt > fatigueHpShieldSm) fatigueFastAtk else fatigueFastRel) * (hpTgt - fatigueHpShieldSm)
 
-                // Independent L/R 6.6 kHz stereo de-esser (0.00 dB on 1 kHz / normal vocals; tames panned cymbals & sibilance)
-                // Folded inside the strict <= -3.0 dB (0.292) per-channel cumulative 2.5-7 kHz headphone anti-fatigue cap.
                 val sL = deessHpL.process(outL)
                 val sR = deessHpR.process(outR)
                 val asL = abs(sL); val asR = abs(sR)
@@ -1069,7 +1127,6 @@ class Limiter : DspStage {
                 deessDuckL += (if (dTgtL > deessDuckL) deessAtk else deessRel) * (dTgtL - deessDuckL)
                 deessDuckR += (if (dTgtR > deessDuckR) deessAtk else deessRel) * (dTgtR - deessDuckR)
 
-                // Enforce strict <= -3.0 dB (0.292) cumulative 2.5-7 kHz anti-fatigue cut budget per channel on headphones
                 val cumHpL = fatigueHpShieldSm + biteCutSm + deessDuckL + rawDoseCut
                 val cumHpR = fatigueHpShieldSm + biteCutSm + deessDuckR + rawDoseCut
                 val hpBdgL = if (cumHpL > l7.MAX_CUMULATIVE_FATIGUE_CUT_HP) l7.MAX_CUMULATIVE_FATIGUE_CUT_HP / cumHpL else 1.0
@@ -1089,7 +1146,6 @@ class Limiter : DspStage {
                 if (effDeessL > 1e-4) outL -= effDeessL * sL
                 if (effDeessR > 1e-4) outR -= effDeessR * sR
 
-                // Gentle >3 kHz cumulative dose softening (within strict -3.0 dB headphone budget)
                 doseTiltLpL += doseTiltLpA * (outL - doseTiltLpL)
                 doseTiltLpR += doseTiltLpA * (outR - doseTiltLpR)
                 if (effDoseHpL > 1e-4) outL -= effDoseHpL * (outL - doseTiltLpL)
@@ -1117,63 +1173,62 @@ class Limiter : DspStage {
                 outR += calmAirMixSm * (airR - outR)
             }
         }
+        tmpOutL = outL
+        tmpOutR = outR
+    }
 
-        // [LOOP 6] BS.1770-4 K-Weighted energy integration (time-aligned Reference B vs Processed)
-        val refL = frame.refAlignedL * l6.REF_ALIGN_GAIN
-        val refR = frame.refAlignedR * l6.REF_ALIGN_GAIN
-        val kRefL = kwHpfRef.processL(kwShelfRef.processL(refL))
-        val kRefR = kwHpfRef.processR(kwShelfRef.processR(refR))
-        val kProcL = kwHpfProc.processL(kwShelfProc.processL(outL))
-        val kProcR = kwHpfProc.processR(kwShelfProc.processR(outR))
+    private fun applyBs1770AndLookahead(frame: DspFrame) {
+        val l6 = DspTuning.L6_Bs1770Match
+        var outL = tmpOutL
+        var outR = tmpOutR
+        // [LOOP 6] BS.1770-4 K-Weighted energy integration (gated strictly on active Next/Custom A/B match)
+        if (frame.isNextOrCustom && frame.abMatchEnabled) {
+            kwActiveLast = true
+            val refL = frame.refAlignedL * l6.REF_ALIGN_GAIN
+            val refR = frame.refAlignedR * l6.REF_ALIGN_GAIN
+            val kRefL = kwHpfRef.processL(kwShelfRef.processL(refL))
+            val kRefR = kwHpfRef.processR(kwShelfRef.processR(refR))
+            val kProcL = kwHpfProc.processL(kwShelfProc.processL(outL))
+            val kProcR = kwHpfProc.processR(kwShelfProc.processR(outR))
 
-        val refInstPower = 0.5 * (kRefL * kRefL + kRefR * kRefR)
-        if (frame.isNextOrCustom) {
+            val refInstPower = 0.5 * (kRefL * kRefL + kRefR * kRefR)
             refInstPowerSmooth += refPwrAlpha * (refInstPower - refInstPowerSmooth)
-        }
-        val vManComp = if (frame.vBassDelta > 0.0) {
-            l6.VOC_MAN_PWR_COMP * frame.vBassDelta * frame.vocGateSmooth
-        } else {
-            0.0
-        }
-        val vAutoComp = if (frame.isNextOrCustom) {
+            val vManComp = if (frame.vBassDelta > 0.0) {
+                l6.VOC_MAN_PWR_COMP * frame.vBassDelta * frame.vocGateSmooth
+            } else {
+                0.0
+            }
             val neuralDemaskComp = 0.05 * frame.stemVoiceMasking *
                 frame.neuralVoiceRemix.coerceIn(0.0, 1.5) *
                 (1.0 - 0.85 * frame.musicPureScore)
-            (l6.VOC_AUTO_PWR_COMP + 0.14 * frame.softVocLiftDb) * frame.vocGateSmooth + neuralDemaskComp
-        } else {
-            0.0
-        }
-        val spComp = if (frame.isNextOrCustom) {
-            0.015 * max(frame.sceneCrescendo, frame.stageBloom) *
+            val vAutoComp = (l6.VOC_AUTO_PWR_COMP + 0.14 * frame.softVocLiftDb) * frame.vocGateSmooth + neuralDemaskComp
+            val spComp = 0.015 * max(frame.sceneCrescendo, frame.stageBloom) *
                 frame.immersionNorm.coerceIn(0.0, 1.0) * (1.0 - 0.50 * smoothStep(12.5, 16.5, frame.inCrestDbLive))
-        } else {
-            0.0
-        }
-        val nsBComp = 0.0
-        val vBoostPwrComp = 1.0 / (1.0 + vManComp + vAutoComp + spComp + nsBComp)
-        val procInstPower = 0.5 * (kProcL * kProcL + kProcR * kProcR) * vBoostPwrComp
+            val vBoostPwrComp = 1.0 / (1.0 + vManComp + vAutoComp + spComp)
+            val procInstPower = 0.5 * (kProcL * kProcL + kProcR * kProcR) * vBoostPwrComp
 
-        val modeIdx = frame.modeIdx
-        val relGateThresh = max(1.0e-5, refKPowerByMode[modeIdx] * 0.10)
-        if (frame.isBaselineLook && refInstPower > relGateThresh && procInstPower > 1.0e-5) {
-            refKPowerByMode[modeIdx] += kIntAlpha * (refInstPower - refKPowerByMode[modeIdx])
-            procKPowerByMode[modeIdx] += kIntAlpha * (procInstPower - procKPowerByMode[modeIdx])
-        }
-        // Dialogue-gated LKFS_dlg anchor (strictly prevents loud-scene pull-down from attenuating subsequent quiet dialogue)
-        if (frame.isNextOrCustom && frame.isBaselineLook &&
-            frame.vocGateSmooth >= 0.45 && frame.phraseCrestDbLive <= 15.0 &&
-            frame.musicPureScore < 0.35 && frame.quietFloorGate > 0.20 &&
-            refInstPower > 1.0e-5 && procInstPower > 1.0e-5
-        ) {
-            val dlgProcPwr = 0.5 * (kProcL * kProcL + kProcR * kProcR) / (1.0 + vManComp + l6.VOC_AUTO_PWR_COMP * frame.vocGateSmooth)
-            dlgKPowerRef += dlgKAlpha * (refInstPower - dlgKPowerRef)
-            dlgKPowerProc += dlgKAlpha * (dlgProcPwr - dlgKPowerProc)
-            dlgActiveFrames++
-        }
-
-        if (frame.isNextOrCustom && frame.abMatchEnabled) {
+            val modeIdx = frame.modeIdx
+            val relGateThresh = max(1.0e-5, refKPowerByMode[modeIdx] * 0.10)
+            if (frame.isBaselineLook && refInstPower > relGateThresh && procInstPower > 1.0e-5) {
+                refKPowerByMode[modeIdx] += kIntAlpha * (refInstPower - refKPowerByMode[modeIdx])
+                procKPowerByMode[modeIdx] += kIntAlpha * (procInstPower - procKPowerByMode[modeIdx])
+            }
+            if (frame.isBaselineLook &&
+                frame.vocGateSmooth >= 0.45 && frame.phraseCrestDbLive <= 15.0 &&
+                frame.musicPureScore < 0.35 && frame.quietFloorGate > 0.20 &&
+                refInstPower > 1.0e-5 && procInstPower > 1.0e-5
+            ) {
+                val dlgProcPwr = 0.5 * (kProcL * kProcL + kProcR * kProcR) / (1.0 + vManComp + l6.VOC_AUTO_PWR_COMP * frame.vocGateSmooth)
+                dlgKPowerRef += dlgKAlpha * (refInstPower - dlgKPowerRef)
+                dlgKPowerProc += dlgKAlpha * (dlgProcPwr - dlgKPowerProc)
+                dlgActiveFrames++
+            }
             outL *= frame.abGainLinSm
             outR *= frame.abGainLinSm
+        } else if (kwActiveLast) {
+            kwShelfRef.resetState(); kwHpfRef.resetState()
+            kwShelfProc.resetState(); kwHpfProc.resetState()
+            kwActiveLast = false
         }
 
         // Sample-rate-invariant 5.3 Hz DC blocker (exp(-2*PI*5.3/fs) -> 0.999306 @ 48 kHz, 0.999653 @ 96 kHz)
@@ -1189,13 +1244,20 @@ class Limiter : DspStage {
             laRefR[laWrite] = frame.refAlignedR
             laTgtBuf[laWrite] = 1.0
 
-            // True 4x oversampled 8-tap polyphase FIR True-Peak detection (0.25, 0.50, 0.75 + integer samples)
+            // True 4x oversampled 8-tap polyphase FIR True-Peak detection (bit-exact short-circuit when all 8 taps < 0.54)
             laHistL[laHistW] = dcL
             laHistR[laHistW] = dcR
-            val inTpL = evalTruePeak4x(laHistL, laHistW)
-            val inTpR = evalTruePeak4x(laHistR, laHistW)
+            val instAbs = max(abs(dcL), abs(dcR))
+            if (instAbs >= LA_TP_SAFE_SKIP) laTpHotCountdown = 8
+            val inTp = if (laTpHotCountdown > 0) {
+                laTpHotCountdown--
+                val inTpL = evalTruePeak4x(laHistL, laHistW)
+                val inTpR = evalTruePeak4x(laHistR, laHistW)
+                max(max(inTpL, inTpR), instAbs)
+            } else {
+                instAbs
+            }
             laHistW = (laHistW + 1) and 7
-            val inTp = max(max(inTpL, inTpR), max(abs(dcL), abs(dcR)))
             val tpTgt = if (inTp > TRUE_PEAK_CEIL) TRUE_PEAK_CEIL / inTp else 1.0
 
             // Stamp target gain onto both bracketing samples of the 8-tap FIR center (n-3 and n-4) AND current sample
@@ -1205,7 +1267,7 @@ class Limiter : DspStage {
             if (tpTgt < laTgtBuf[idx4]) laTgtBuf[idx4] = tpTgt
             laTgtBuf[laWrite] = tpTgt
 
-            // Push (laSampleCounter, tpTgt) into O(1) monotonic min-deque covering the 2.0 ms lookahead window
+            // Push (laSampleCounter, tpTgt) into O(1) monotonic min-deque covering the 1.50 ms lookahead window
             while (dqHead != dqTail) {
                 val back = (dqTail - 1) and dqMask
                 if (dqGain[back] >= tpTgt) dqTail = back else break
@@ -1359,10 +1421,16 @@ class Limiter : DspStage {
 
         tpHistL[tpHistW] = finLd
         tpHistR[tpHistW] = finRd
-        val tpL = evalTruePeak4x(tpHistL, tpHistW)
-        val tpR = evalTruePeak4x(tpHistR, tpHistW)
+        if (outAbs > tpMax * 0.62 || tpMax < 0.01) tpOutHotCountdown = 8
+        val tpInst = if (tpOutHotCountdown > 0) {
+            tpOutHotCountdown--
+            val tpL = evalTruePeak4x(tpHistL, tpHistW)
+            val tpR = evalTruePeak4x(tpHistR, tpHistW)
+            max(outAbs, max(tpL, tpR))
+        } else {
+            outAbs
+        }
         tpHistW = (tpHistW + 1) and 7
-        val tpInst = max(outAbs, max(tpL, tpR))
         if (tpInst > tpMax) tpMax = tpInst
 
         corrLR += finLd * finRd
@@ -1383,6 +1451,7 @@ class Limiter : DspStage {
         outMetrics[3] = (corrLR / sqrt(corrLL * corrRR + 1e-18)).coerceIn(-1.0, 1.0).toFloat()
         outMetrics[4] = sqrt(corrSide / (corrMid + corrSide + 1e-18)).coerceIn(0.0, 1.0).toFloat()
         tpMax *= 0.5
+        tpOutHotCountdown = 8
         corrLR = 0.0; corrLL = 1e-12; corrRR = 1e-12; corrMid = 1e-12; corrSide = 0.0
     }
 

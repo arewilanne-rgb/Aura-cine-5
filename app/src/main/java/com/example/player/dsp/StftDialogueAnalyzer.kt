@@ -74,9 +74,13 @@ class StftDialogueAnalyzer {
         private set
     internal var nsBassTaper = DoubleArray(256)
         private set
+    private var stftWC = DoubleArray(256)
     private var stemRe = DoubleArray(512)
     private var stemIm = DoubleArray(512)
-    private var accStemAmb = DoubleArray(512)
+    private var ambRe = DoubleArray(512)
+    private var ambIm = DoubleArray(512)
+    private var accStemAmbL = DoubleArray(512)
+    private var accStemAmbR = DoubleArray(512)
     private var accStemBass = DoubleArray(512)
     private var nsBinV = DoubleArray(256)
     private var nsBinX = DoubleArray(256)
@@ -107,11 +111,15 @@ class StftDialogueAnalyzer {
     private var nsBandSlowA = 0.02
     private var nsHasPrevBand = false
 
-    // Precomputed F0 candidates spanning human speech (90 Hz .. 340 Hz)
+    // Precomputed F0 candidates spanning human speech (90 Hz .. 340 Hz) + bin LUT populated in prepare()
     private val f0CandidatesHz = doubleArrayOf(
         92.0, 104.0, 117.0, 131.0, 147.0, 165.0, 185.0, 208.0,
         233.0, 260.0, 290.0, 325.0,
     )
+    private val f0Resolved = BooleanArray(12)
+    private val f0MaxHarm = IntArray(12)
+    private val f0HarmBin = IntArray(12 * 7) { -1 }
+    private val f0TroughBin = IntArray(12 * 7) { -1 }
 
     private var stftACoh = 0.85
     private var stftAFlM = 0.74
@@ -133,6 +141,8 @@ class StftDialogueAnalyzer {
     var stftCoherence: Double = 1.0
         private set
     var stftCohObj: Double = 0.0
+        private set
+    var stftObjAzimuth: Double = 0.0
         private set
     var speakerChangeScore: Double = 0.0
         private set
@@ -168,6 +178,10 @@ class StftDialogueAnalyzer {
         private set
     var outStemAmb: Double = 0.0
         private set
+    var outStemAmbL: Double = 0.0
+        private set
+    var outStemAmbR: Double = 0.0
+        private set
     var outStemBassNonVoc: Double = 0.0
         private set
 
@@ -195,7 +209,10 @@ class StftDialogueAnalyzer {
             fftBr = IntArray(n)
             stemRe = DoubleArray(n)
             stemIm = DoubleArray(n)
-            accStemAmb = DoubleArray(n)
+            ambRe = DoubleArray(n)
+            ambIm = DoubleArray(n)
+            accStemAmbL = DoubleArray(n)
+            accStemAmbR = DoubleArray(n)
             accStemBass = DoubleArray(n)
         }
         if (fftCos.size != h) {
@@ -212,6 +229,7 @@ class StftDialogueAnalyzer {
             stftPsi = DoubleArray(h)
             stftPsiSm = DoubleArray(h)
             stftWVoc = DoubleArray(h)
+            stftWC = DoubleArray(h)
             stftBarkLo = IntArray(h) { -1 }
             stftBarkHi = IntArray(h) { -1 }
             stftBarkWLo = DoubleArray(h)
@@ -336,6 +354,32 @@ class StftDialogueAnalyzer {
             }
         }
 
+        // Precompute F0 comb harmonic & trough bin LUT (exact bit-identical replacement for per-hop rounding)
+        for (c in f0CandidatesHz.indices) {
+            val f0 = f0CandidatesHz[c]
+            val resolved = f0 >= 2.8 * binHz
+            val maxH = if (resolved) 5 else 7
+            f0Resolved[c] = resolved
+            f0MaxHarm[c] = maxH
+            val base = c * 7
+            for (m in 1..7) {
+                if (m <= maxH) {
+                    val hk = ((m * f0) / binHz + 0.5).toInt()
+                    f0HarmBin[base + m - 1] = if (hk in 1 until (h - 1)) hk else -1
+                    if (m < maxH) {
+                        val tk = (((m + 0.5) * f0) / binHz + 0.5).toInt()
+                        val hkNext = (((m + 1) * f0) / binHz + 0.5).toInt()
+                        f0TroughBin[base + m - 1] = if (tk in 1 until h && tk != hk && tk != hkNext) tk else -1
+                    } else {
+                        f0TroughBin[base + m - 1] = -1
+                    }
+                } else {
+                    f0HarmBin[base + m - 1] = -1
+                    f0TroughBin[base + m - 1] = -1
+                }
+            }
+        }
+
         val l2 = DspTuning.L2_StftDialogue
         stftACoh = exp(-hopS / 0.056)
         stftAFlM = exp(-hopS / 0.018)
@@ -365,12 +409,13 @@ class StftDialogueAnalyzer {
         accL.fill(0.0); accR.fill(0.0)
         fftRe.fill(0.0); fftIm.fill(0.0)
         stemRe.fill(0.0); stemIm.fill(0.0)
-        accStemAmb.fill(0.0); accStemBass.fill(0.0)
+        ambRe.fill(0.0); ambIm.fill(0.0)
+        accStemAmbL.fill(0.0); accStemAmbR.fill(0.0); accStemBass.fill(0.0)
         nsBinV.fill(0.0); nsBinX.fill(0.0); nsBinM.fill(0.0); nsBinA.fill(0.0)
         nsBinTmp.fill(0.0)
         stftPll.fill(0.0); stftPrr.fill(0.0); stftPlrRe.fill(0.0); stftPlrIm.fill(0.0)
         stftPmc.fill(0.0); stftFlC.fill(1.0); stftSpC.fill(0.0); stftSpCs.fill(0.0)
-        stftPsi.fill(0.0); stftPsiSm.fill(0.0)
+        stftPsi.fill(0.0); stftPsiSm.fill(0.0); stftWC.fill(0.0)
         eBarkC.fill(0.0); eBarkBg.fill(0.0); barkDuck.fill(0.0)
         nsBandE.fill(0.0); nsBandInPhNum.fill(0.0); nsPrevBandE.fill(0.0)
         nsBandPanNum.fill(0.0); nsBandPeak.fill(0.0); nsBandSumE.fill(0.0); nsBandCnt.fill(0)
@@ -384,6 +429,7 @@ class StftDialogueAnalyzer {
         stftHarmonicity = 0.0
         stftCoherence = 1.0
         stftCohObj = 0.0
+        stftObjAzimuth = 0.0
         speakerChangeScore = 0.0
         stftSyllabicMod = 0.0
         orchSpectralComplex = 0.0
@@ -397,7 +443,7 @@ class StftDialogueAnalyzer {
         syllModEnv = 0.0
         outSigL = 0.0; outSigR = 0.0
         outRefAlignedL = 0.0; outRefAlignedR = 0.0
-        outStemAmb = 0.0; outStemBassNonVoc = 0.0
+        outStemAmb = 0.0; outStemAmbL = 0.0; outStemAmbR = 0.0; outStemBassNonVoc = 0.0
         barkDuckLowMid = 0.0; barkDuckMid = 0.0; barkDuckHiMid = 0.0
         zwickerExcessMask = 0.0
     }
@@ -430,7 +476,9 @@ class StftDialogueAnalyzer {
             outSigR = rawR
             outRefAlignedL = rawL
             outRefAlignedR = rawR
-            outStemAmb = accStemAmb[hopCnt]
+            outStemAmbL = accStemAmbL[hopCnt]
+            outStemAmbR = accStemAmbR[hopCnt]
+            outStemAmb = 0.5 * (outStemAmbL - outStemAmbR)
             outStemBassNonVoc = accStemBass[hopCnt]
             hopCnt++
             if (hopCnt >= vfH) {
@@ -539,6 +587,8 @@ class StftDialogueAnalyzer {
             var orchTop2 = 0.0
             var eCohObj = 1e-20
             var eDiffObj = 1e-20
+            var objAzNum = 0.0
+            var objAzDen = 1e-20
 
             // Pass 1: Wiener coherence/balance, Bark salience, inter-channel coherence & vocal centroid
             for (k in 1 until h) {
@@ -562,10 +612,12 @@ class StftDialogueAnalyzer {
                 val inPh = if (plr > 0.0) min(1.0, plr / (0.5 * (pll + prr) + 1e-20)) else 0.0
                 val bal = abs(pll - prr) / (pll + prr + 1e-20)
                 val wC = (2.0 * inPh / (1.0 + inPh)) * (1.0 - smoothStep(0.18, 0.58, bal))
+                stftWC[k] = wC
                 // Extended in-phase off-center vocal mask (up to +/-35% pan without artificially re-centering)
                 val wVocOff = (2.0 * inPh / (1.0 + inPh)) * (1.0 - smoothStep(0.48, 0.84, bal))
                 val denLR = sqrt(pll * prr) + 1e-20
-                val coher = min(1.0, sqrt(plr * plr + pli * pli) / denLR)
+                val plrSq = plr * plr + pli * pli
+                val coher = min(1.0, sqrt(plrSq) / denLR)
                 val wA = min(1.0 - wC, (1.0 - smoothStep(0.35, 0.82, coher)) * (1.0 - smoothStep(0.28, 0.72, bal)))
                 val wP = max(0.0, 1.0 - wC - wA)
                 val af = wA / (wP + wA + 1e-12)
@@ -596,7 +648,7 @@ class StftDialogueAnalyzer {
                     // 2x2 Hermitian covariance eigenvalue diffusivity (Avendano-Jot / DirAC), phase/ITD-invariant.
                     // Unbiased adaptive smoother: symmetric ~55 ms on diffuse tails, fast ~15 ms on coherent attacks.
                     val dpLR = pll - prr
-                    val eigDiff = sqrt(dpLR * dpLR + 4.0 * (plr * plr + pli * pli))
+                    val eigDiff = sqrt(dpLR * dpLR + 4.0 * plrSq)
                     val psiInst = 1.0 - min(1.0, eigDiff / (pll + prr + 1e-20))
                     val psiPrev = stftPsi[k]
                     val psiDrop = psiPrev - psiInst
@@ -607,6 +659,18 @@ class StftDialogueAnalyzer {
                         val pmRes = 0.5 * (rlr * rlr + rli * rli + rrr * rrr + rri * rri)
                         eCohObj += pmRes * (1.0 - psiK) * smoothStep(0.18, 0.62, bal)
                         eDiffObj += pmRes * psiK
+                        // Fused ILD + unambiguous low-frequency ITD azimuth (+1 = Left, -1 = Right)
+                        val ildPan = dpLR / (pll + prr + 1e-20)
+                        val itdPan = if (fHz <= 1150.0 && plrSq > 1e-30) {
+                            (pli / (sqrt(plrSq) + 1e-20)).coerceIn(-1.0, 1.0)
+                        } else {
+                            0.0
+                        }
+                        val latCue = max(bal, abs(itdPan) * coher)
+                        val panK = (ildPan + 0.70 * itdPan * (1.0 - bal)).coerceIn(-1.0, 1.0)
+                        val wCohPan = pmRes * (1.0 - psiK) * smoothStep(0.15, 0.55, latCue)
+                        objAzNum += wCohPan * panK
+                        objAzDen += wCohPan
                     }
                 }
                 val eBin = 0.5 * (pl + pr)
@@ -698,6 +762,8 @@ class StftDialogueAnalyzer {
             if (useCovPae) {
                 val cohObjInst = eCohObj / (eCohObj + eDiffObj + 1e-12)
                 stftCohObj += aCohObj * (cohObjInst - stftCohObj)
+                val objAzInst = if (objAzDen > 1e-16) (objAzNum / objAzDen).coerceIn(-1.0, 1.0) else 0.0
+                stftObjAzimuth += aCohObj * (objAzInst - stftObjAzimuth)
                 val kPsiLo = max(1, (250.0 / binHz + 0.5).toInt())
                 for (k in 0 until min(kPsiLo, h)) stftPsiSm[k] = 1.0
                 if (kPsiLo < h) {
@@ -709,6 +775,7 @@ class StftDialogueAnalyzer {
                 }
             } else {
                 stftCohObj = 0.0
+                stftObjAzimuth = 0.0
             }
 
             // F0 / Harmonicity comb estimator on centered spectrum stftPmc[k]
@@ -717,29 +784,25 @@ class StftDialogueAnalyzer {
             val rmsVoc = sqrt(eVoc * norm)
             if (rmsVoc > 0.0015) {
                 var bestScore = 0.0
+                val pmcArr = stftPmc
                 for (c in f0CandidatesHz.indices) {
-                    val f0 = f0CandidatesHz[c]
                     var harmSum = 0.0
                     var troughSum = 0.0
-                    // At 46.875 Hz/bin (N=1024 @ 48 kHz), f0 < 131 Hz places trough tk adjacent to hk:
-                    // avoid letting [hk-1..hk+1] overlap tk and extend to 7 harmonics to resolve low male voices.
-                    val resolvedSpacing = f0 >= 2.8 * binHz
-                    val maxHarm = if (resolvedSpacing) 5 else 7
-                    for (m in 1..maxHarm) {
-                        val hk = ((m * f0) / binHz + 0.5).toInt()
-                        if (hk in 1 until (h - 1)) {
+                    val resolvedSpacing = f0Resolved[c]
+                    val maxHarm = f0MaxHarm[c]
+                    val base = c * 7
+                    for (m in 0 until maxHarm) {
+                        val hk = f0HarmBin[base + m]
+                        if (hk >= 0) {
                             harmSum += if (resolvedSpacing) {
-                                max(stftPmc[hk], max(stftPmc[hk - 1], stftPmc[hk + 1]))
+                                max(pmcArr[hk], max(pmcArr[hk - 1], pmcArr[hk + 1]))
                             } else {
-                                stftPmc[hk]
+                                pmcArr[hk]
                             }
                         }
-                        if (m < maxHarm) {
-                            val tk = (((m + 0.5) * f0) / binHz + 0.5).toInt()
-                            val hkNext = (((m + 1) * f0) / binHz + 0.5).toInt()
-                            if (tk in 1 until h && tk != hk && tk != hkNext) {
-                                troughSum += stftPmc[tk]
-                            }
+                        val tk = f0TroughBin[base + m]
+                        if (tk >= 0) {
+                            troughSum += pmcArr[tk]
                         }
                     }
                     val ratio = harmSum / (harmSum + troughSum + 1e-20)
@@ -747,7 +810,7 @@ class StftDialogueAnalyzer {
                     if (score > bestScore) {
                         bestScore = score
                         bestCombRatio = ratio
-                        estF0Hz = f0
+                        estF0Hz = f0CandidatesHz[c]
                     }
                 }
             }
@@ -914,19 +977,22 @@ class StftDialogueAnalyzer {
             var geoLogSum = 0.0
             var activeBroadBands = 0
             val invLn10 = 0.4342944819032518
+            val logTotE = ln(nsTotE)
             for (b in 0 until AuraStemNetWeights.BANDS) {
                 val eb = nsBandE[b]
                 nsBandEF[b] = eb.toFloat()
-                val share = (eb + 1e-18) / nsTotE
+                val ebSafe = eb + 1e-18
+                val share = ebSafe / nsTotE
                 if (nsIsBroad[b] && share > 0.008) activeBroadBands++
-                val logShare = ((ln(share) * invLn10 + 3.0) / 3.0).coerceIn(0.0, 1.0)
-                val bCoh = (nsBandInPhNum[b] / (eb + 1e-18)).coerceIn(-1.0, 1.0)
+                val logEb = ln(ebSafe)
+                val logShare = (((logEb - logTotE) * invLn10 + 3.0) / 3.0).coerceIn(0.0, 1.0)
+                val bCoh = (nsBandInPhNum[b] / ebSafe).coerceIn(-1.0, 1.0)
                 val flux = if (!hadPrev) {
                     0.0
                 } else {
                     (max(0.0, (eb - nsPrevBandE[b]) / (eb + nsPrevBandE[b] + 1e-18)) * 2.0).coerceIn(0.0, 1.0)
                 }
-                val bPan = (nsBandPanNum[b] / (eb + 1e-18)).coerceIn(0.0, 1.0)
+                val bPan = (nsBandPanNum[b] / ebSafe).coerceIn(0.0, 1.0)
                 val cntB = nsBandCnt[b]
                 val meanB = nsBandSumE[b] / cntB.coerceAtLeast(1) + 1e-20
                 val p2mB = if (cntB >= 2) nsBandPeak[b] / meanB else 1.0
@@ -945,7 +1011,7 @@ class StftDialogueAnalyzer {
                 nsFeatures[fi + 4] = bTone.toFloat()
                 nsFeatures[fi + 5] = bMod.toFloat()
                 nsPrevBandE[b] = eb
-                geoLogSum += ln(eb + 1e-18)
+                geoLogSum += logEb
             }
             nsHasPrevBand = true
             val arithMean = nsTotE / AuraStemNetWeights.BANDS
@@ -975,19 +1041,20 @@ class StftDialogueAnalyzer {
         }
 
         if (skipSynthesis) {
-            System.arraycopy(accStemAmb, h, accStemAmb, 0, h)
-            java.util.Arrays.fill(accStemAmb, h, n, 0.0)
+            System.arraycopy(accStemAmbL, h, accStemAmbL, 0, h)
+            java.util.Arrays.fill(accStemAmbL, h, n, 0.0)
+            System.arraycopy(accStemAmbR, h, accStemAmbR, 0, h)
+            java.util.Arrays.fill(accStemAmbR, h, n, 0.0)
             System.arraycopy(accStemBass, h, accStemBass, 0, h)
             java.util.Arrays.fill(accStemBass, h, n, 0.0)
             if (reducedCpuTier) return
 
-            // Interpolate 16-band AuraStemNet-v3 soft masks with raised-cosine curves + 3-bin [0.2, 0.6, 0.2] smoothing
-            interpolateStemMask(0, nsBinV, h)
-            interpolateStemMask(1, nsBinX, h)
-            interpolateStemMask(2, nsBinM, h)
-            interpolateStemMask(3, nsBinA, h)
+            // Interpolate all 4 24-band AuraStemNet-v4 soft masks in a single pass + in-place 3-bin [0.2, 0.6, 0.2] smoothing
+            interpolateAllStemMasks(h)
 
             val bbGate = nsBroadbandGate
+            ambRe[0] = 0.0; ambIm[0] = 0.0
+            ambRe[h] = 0.0; ambIm[h] = 0.0
             stemRe[0] = 0.0; stemIm[0] = 0.0
             stemRe[h] = 0.0; stemIm[h] = 0.0
             for (k in 1 until h) {
@@ -1009,10 +1076,19 @@ class StftDialogueAnalyzer {
                 } else {
                     0.0
                 }
-                val sideR = 0.5 * (xlr - xrr)
-                val sideI = 0.5 * (xli - xri)
-                val ambR = sideR * wAmbSpec
-                val ambI = sideI * wAmbSpec
+                val midR = 0.5 * (xlr + xrr)
+                val midI = 0.5 * (xli + xri)
+                val wC = stftWC[k]
+                val cr = wC * midR
+                val ci = wC * midI
+                val ambLR = (xlr - cr) * wAmbSpec
+                val ambLI = (xli - ci) * wAmbSpec
+                val ambRR = (xrr - cr) * wAmbSpec
+                val ambRI = (xri - ci) * wAmbSpec
+                ambRe[k] = ambLR - ambRI
+                ambIm[k] = ambLI + ambRR
+                ambRe[kn] = ambLR + ambRI
+                ambIm[kn] = ambRR - ambLI
 
                 val taper = nsBassTaper[k]
                 val wBassSpec = if (taper > 0.0) {
@@ -1020,23 +1096,22 @@ class StftDialogueAnalyzer {
                 } else {
                     0.0
                 }
-                val midR = 0.5 * (xlr + xrr)
-                val midI = 0.5 * (xli + xri)
                 val basR = midR * wBassSpec
                 val basI = midI * wBassSpec
-
-                stemRe[k] = ambR - basI
-                stemIm[k] = ambI + basR
-                stemRe[kn] = ambR + basI
-                stemIm[kn] = basR - ambI
+                stemRe[k] = basR
+                stemIm[k] = basI
+                stemRe[kn] = basR
+                stemIm[kn] = -basI
             }
 
+            fftInPlace(ambRe, ambIm, inv = true)
             fftInPlace(stemRe, stemIm, inv = true)
             val sc = 1.0 / n
             for (j in 0 until n) {
                 val wsc = w[j] * sc
-                accStemAmb[j] += stemRe[j] * wsc
-                accStemBass[j] += stemIm[j] * wsc
+                accStemAmbL[j] += ambRe[j] * wsc
+                accStemAmbR[j] += ambIm[j] * wsc
+                accStemBass[j] += stemRe[j] * wsc
             }
             return
         }
@@ -1152,31 +1227,55 @@ class StftDialogueAnalyzer {
         }
     }
 
-    private fun interpolateStemMask(stem: Int, dst: DoubleArray, h: Int) {
-        val tmp = nsBinTmp
+    private fun interpolateAllStemMasks(h: Int) {
         val ns = neuralSeparator
         val loArr = nsBandLo
         val hiArr = nsBandHi
         val wLoArr = nsBandWLo
         val wHiArr = nsBandWHi
-        tmp[0] = 0.0
+        val binV = nsBinV
+        val binX = nsBinX
+        val binM = nsBinM
+        val binA = nsBinA
+        binV[0] = 0.0; binX[0] = 0.0; binM[0] = 0.0; binA[0] = 0.0
         for (k in 1 until h) {
             val lo = loArr[k]
             val hi = hiArr[k]
-            var v = 0.0
-            if (lo >= 0) v += ns.maskAt(lo, stem).toDouble() * wLoArr[k]
-            if (hi >= 0) v += ns.maskAt(hi, stem).toDouble() * wHiArr[k]
-            tmp[k] = v
-        }
-        dst[0] = 0.0
-        if (h > 2) {
-            dst[1] = 0.8 * tmp[1] + 0.2 * tmp[2]
-            for (k in 2 until h - 1) {
-                dst[k] = 0.2 * tmp[k - 1] + 0.6 * tmp[k] + 0.2 * tmp[k + 1]
+            var v0 = 0.0; var v1 = 0.0; var v2 = 0.0; var v3 = 0.0
+            if (lo >= 0) {
+                val wLo = wLoArr[k]
+                v0 = ns.maskAt(lo, 0).toDouble() * wLo
+                v1 = ns.maskAt(lo, 1).toDouble() * wLo
+                v2 = ns.maskAt(lo, 2).toDouble() * wLo
+                v3 = ns.maskAt(lo, 3).toDouble() * wLo
             }
-            dst[h - 1] = 0.2 * tmp[h - 2] + 0.8 * tmp[h - 1]
-        } else if (h > 1) {
-            dst[1] = tmp[1]
+            if (hi >= 0) {
+                val wHi = wHiArr[k]
+                v0 += ns.maskAt(hi, 0).toDouble() * wHi
+                v1 += ns.maskAt(hi, 1).toDouble() * wHi
+                v2 += ns.maskAt(hi, 2).toDouble() * wHi
+                v3 += ns.maskAt(hi, 3).toDouble() * wHi
+            }
+            binV[k] = v0; binX[k] = v1; binM[k] = v2; binA[k] = v3
         }
+        if (h > 2) {
+            smooth3BinInPlace(binV, h)
+            smooth3BinInPlace(binX, h)
+            smooth3BinInPlace(binM, h)
+            smooth3BinInPlace(binA, h)
+        }
+    }
+
+    private fun smooth3BinInPlace(arr: DoubleArray, h: Int) {
+        var prev = arr[1]
+        var cur = arr[2]
+        arr[1] = 0.8 * prev + 0.2 * cur
+        for (k in 2 until h - 1) {
+            val next = arr[k + 1]
+            arr[k] = 0.2 * prev + 0.6 * cur + 0.2 * next
+            prev = cur
+            cur = next
+        }
+        arr[h - 1] = 0.2 * prev + 0.8 * cur
     }
 }

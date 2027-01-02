@@ -51,6 +51,7 @@ class LiveHeadTracker {
     ) {
         private var smoothedX: Float = 0f
         private var smoothedDist: Float = fallbackDistMeters
+        private var lastRawX: Float = 0f
         private var velX: Float = 0f
         private var velDist: Float = 0f
         private var gyroLeadX: Float = 0f
@@ -58,6 +59,8 @@ class LiveHeadTracker {
         private var publishedDist: Float = fallbackDistMeters
         private var hasSeenFace: Boolean = false
         private var lastFaceSeenMs: Long = 0L
+        @Volatile
+        private var audioLatencySec: Float = 0.0625f
 
         private fun oneEuroAlpha(dtSec: Float, cutoffHz: Float): Float {
             val tau = 1f / (2f * PI.toFloat() * cutoffHz.coerceAtLeast(0.1f))
@@ -72,6 +75,11 @@ class LiveHeadTracker {
             }
         }
 
+        fun updateAudioLatencyMs(latencyMs: Float) {
+            if (!latencyMs.isFinite()) return
+            audioLatencySec = (latencyMs / 1000f).coerceIn(0.045f, 0.135f)
+        }
+
         fun onFaceDetected(rawXMeters: Float, rawDistMeters: Float, nowMs: Long): LiveHeadPose {
             val clampedX = rawXMeters.coerceIn(-0.20f, 0.20f)
             val clampedD = rawDistMeters.coerceIn(0.30f, 1.10f)
@@ -79,6 +87,7 @@ class LiveHeadTracker {
             if (!hasSeenFace) {
                 smoothedX = clampedX
                 smoothedDist = clampedD
+                lastRawX = clampedX
                 velX = 0f
                 velDist = 0f
                 gyroLeadX = 0f
@@ -91,8 +100,11 @@ class LiveHeadTracker {
                 gyroLeadX *= 0.30f
                 val prevX = smoothedX
                 val prevD = smoothedDist
+                val prevVelX = velX
                 val rawVx = ((clampedX - prevX) / dtSec).coerceIn(-1.2f, 1.2f)
+                val instRawVx = ((clampedX - lastRawX) / dtSec).coerceIn(-1.2f, 1.2f)
                 val rawVd = ((clampedD - prevD) / dtSec).coerceIn(-1.2f, 1.2f)
+                lastRawX = clampedX
                 val velAlpha = oneEuroAlpha(dtSec, 2.5f)
                 velX += velAlpha * (rawVx - velX)
                 velDist += velAlpha * (rawVd - velDist)
@@ -107,9 +119,17 @@ class LiveHeadTracker {
                 smoothedX += alphaX * (clampedX - smoothedX)
                 smoothedDist += alphaD * (clampedD - smoothedDist)
 
-                // Bounded 45 ms predictive lookahead strictly during real lateral motion (> 4 cm/s)
+                // Audio-pipeline-latency-aware predictive lookahead (0.72 * audioLatencySec in [35..95 ms])
+                // with stop/reversal anti-overshoot guard
+                var predSec = (audioLatencySec * 0.72f).coerceIn(0.035f, 0.095f)
+                val isStopOrReverse = (instRawVx * prevVelX <= 0f) ||
+                    (abs(instRawVx) < 0.35f * abs(prevVelX)) ||
+                    (rawVx * prevVelX <= 0f)
+                if (isStopOrReverse) {
+                    predSec *= 0.25f
+                }
                 val predLeadX = if (speedX > 0.04f) {
-                    (velX * 0.045f).coerceIn(-0.025f, 0.025f)
+                    (velX * predSec).coerceIn(-0.035f, 0.035f)
                 } else {
                     0f
                 }
@@ -213,6 +233,7 @@ class LiveHeadTracker {
             hasSeenFace = false
             smoothedX = 0f
             smoothedDist = fallbackDistMeters
+            lastRawX = 0f
             velX = 0f
             velDist = 0f
             gyroLeadX = 0f
@@ -231,6 +252,17 @@ class LiveHeadTracker {
     private var captureSession: CameraCaptureSession? = null
     private var sensorManager: SensorManager? = null
     private var gyroListener: SensorEventListener? = null
+    private var displayManager: DisplayManager? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
+    @Volatile
+    private var cachedDisplayRotation: Int = Surface.ROTATION_0
+    private var swPixels: IntArray? = null
+    private var swBitmap: Bitmap? = null
+    private var swDetector: FaceDetector? = null
+    private val swFaces: Array<FaceDetector.Face?> = arrayOfNulls(1)
+    private val swMidPoint = android.graphics.PointF()
+    private var swWidth = 0
+    private var swHeight = 0
     private val smoother = HeadPoseSmoother()
 
     @Volatile
@@ -239,6 +271,10 @@ class LiveHeadTracker {
     fun updateOrientationAndFallback(isLandscape: Boolean, fallbackDistMeters: Float) {
         landscapeFlag = isLandscape
         smoother.updateFallbackDist(fallbackDistMeters)
+    }
+
+    fun updateAudioLatencyMs(latencyMs: Float) {
+        smoother.updateAudioLatencyMs(latencyMs)
     }
 
     @SuppressLint("MissingPermission")
@@ -318,6 +354,21 @@ class LiveHeadTracker {
             val gyro = sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
             if (sm != null && gyro != null) {
                 val dm = appCtx.getSystemService(DisplayManager::class.java)
+                cachedDisplayRotation = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+                if (dm != null) {
+                    val dListener = object : DisplayManager.DisplayListener {
+                        override fun onDisplayAdded(displayId: Int) = Unit
+                        override fun onDisplayRemoved(displayId: Int) = Unit
+                        override fun onDisplayChanged(displayId: Int) {
+                            if (displayId == Display.DEFAULT_DISPLAY) {
+                                cachedDisplayRotation = dm.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+                            }
+                        }
+                    }
+                    displayManager = dm
+                    displayListener = dListener
+                    runCatching { dm.registerDisplayListener(dListener, handler) }
+                }
                 var lastGyroNs = 0L
                 val gListener = object : SensorEventListener {
                     override fun onSensorChanged(event: SensorEvent) {
@@ -329,7 +380,7 @@ class LiveHeadTracker {
                         }
                         val dtSec = (ts - lastGyroNs) * 1e-9f
                         lastGyroNs = ts
-                        val rot = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+                        val rot = cachedDisplayRotation
                         // Map vertical (yaw) axis in screen coordinates across all 4 display rotations
                         val yawRate = when (rot) {
                             Surface.ROTATION_90 -> event.values[0]
@@ -497,6 +548,11 @@ class LiveHeadTracker {
             }
             gyroListener = null
             sensorManager = null
+            displayListener?.let { listener ->
+                runCatching { displayManager?.unregisterDisplayListener(listener) }
+            }
+            displayListener = null
+            displayManager = null
             runCatching { captureSession?.stopRepeating() }
             runCatching { captureSession?.close() }
             captureSession = null
@@ -507,6 +563,13 @@ class LiveHeadTracker {
             runCatching { bgThread?.quitSafely() }
             bgThread = null
             bgHandler = null
+            runCatching { swBitmap?.recycle() }
+            swBitmap = null
+            swPixels = null
+            swDetector = null
+            swFaces[0] = null
+            swWidth = 0
+            swHeight = 0
             smoother.reset()
         }
     }
@@ -525,43 +588,50 @@ class LiveHeadTracker {
         val rowStride = yPlane.rowStride
         val pixStride = yPlane.pixelStride
 
-        val pixels = IntArray(evenW * h)
+        val needAlloc = swBitmap == null || swPixels == null || swDetector == null || swWidth != evenW || swHeight != h
+        if (needAlloc) {
+            runCatching { swBitmap?.recycle() }
+            swPixels = IntArray(evenW * h)
+            swBitmap = Bitmap.createBitmap(evenW, h, Bitmap.Config.RGB_565)
+            swDetector = FaceDetector(evenW, h, 1)
+            swWidth = evenW
+            swHeight = h
+        }
+        val pixels = swPixels ?: return null
+        val bmp = swBitmap ?: return null
+        val detector = swDetector ?: return null
+
+        val yLimit = yBuf.limit()
         for (row in 0 until h) {
             val rowOff = row * rowStride
             val dstOff = row * evenW
             for (col in 0 until evenW) {
                 val idx = rowOff + col * pixStride
-                val y = if (idx < yBuf.limit()) (yBuf.get(idx).toInt() and 0xFF) else 0
+                val y = if (idx < yLimit) (yBuf.get(idx).toInt() and 0xFF) else 0
                 pixels[dstOff + col] = (0xFF shl 24) or (y shl 16) or (y shl 8) or y
             }
         }
-        val bmp = Bitmap.createBitmap(evenW, h, Bitmap.Config.RGB_565)
-        try {
-            bmp.setPixels(pixels, 0, evenW, 0, 0, evenW, h)
-            val detector = FaceDetector(evenW, h, 1)
-            val faces = arrayOfNulls<FaceDetector.Face>(1)
-            val count = detector.findFaces(bmp, faces)
-            val face = if (count > 0) faces[0] else null
-            if (face == null || face.confidence() < 0.35f) return null
-            val mid = android.graphics.PointF()
-            face.getMidPoint(mid)
-            val eyeDist = face.eyesDistance()
-            if (eyeDist < 8f) return null
-            val halfEye = eyeDist * 0.5f
-            return FrontCameraDistanceMeasurer.computeGeometryFromFace(
-                intrinsics = intrinsics,
-                leftEyeX = mid.x - halfEye,
-                leftEyeY = mid.y,
-                rightEyeX = mid.x + halfEye,
-                rightEyeY = mid.y,
-                boundsLeft = mid.x - eyeDist * 1.15f,
-                boundsTop = mid.y - eyeDist * 1.15f,
-                boundsRight = mid.x + eyeDist * 1.15f,
-                boundsBottom = mid.y + eyeDist * 1.15f,
-                isLandscape = isLandscape,
-            )
-        } finally {
-            bmp.recycle()
-        }
+        bmp.setPixels(pixels, 0, evenW, 0, 0, evenW, h)
+        swFaces[0] = null
+        val count = detector.findFaces(bmp, swFaces)
+        val face = if (count > 0) swFaces[0] else null
+        if (face == null || face.confidence() < 0.35f) return null
+        val mid = swMidPoint
+        face.getMidPoint(mid)
+        val eyeDist = face.eyesDistance()
+        if (eyeDist < 8f) return null
+        val halfEye = eyeDist * 0.5f
+        return FrontCameraDistanceMeasurer.computeGeometryFromFace(
+            intrinsics = intrinsics,
+            leftEyeX = mid.x - halfEye,
+            leftEyeY = mid.y,
+            rightEyeX = mid.x + halfEye,
+            rightEyeY = mid.y,
+            boundsLeft = mid.x - eyeDist * 1.15f,
+            boundsTop = mid.y - eyeDist * 1.15f,
+            boundsRight = mid.x + eyeDist * 1.15f,
+            boundsBottom = mid.y + eyeDist * 1.15f,
+            isLandscape = isLandscape,
+        )
     }
 }

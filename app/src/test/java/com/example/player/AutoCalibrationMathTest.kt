@@ -658,4 +658,45 @@ class AutoCalibrationMathTest {
             pose.xMeters in 0.08f..0.145f,
         )
     }
+
+    @Test
+    fun headPoseSmootherScalesPredictionWithAudioLatencyAndPreventsOvershootOnStop() {
+        val lowLat = LiveHeadTracker.HeadPoseSmoother(fallbackDistMeters = 0.55f).apply {
+            updateAudioLatencyMs(50f)
+        }
+        val highLat = LiveHeadTracker.HeadPoseSmoother(fallbackDistMeters = 0.55f).apply {
+            updateAudioLatencyMs(120f)
+        }
+        // NaN/Inf latency inputs must be ignored safely
+        highLat.updateAudioLatencyMs(Float.NaN)
+        highLat.updateAudioLatencyMs(Float.POSITIVE_INFINITY)
+
+        var pLow = lowLat.onFaceDetected(0.0f, 0.55f, 1_000L)
+        var pHigh = highLat.onFaceDetected(0.0f, 0.55f, 1_000L)
+
+        // Smooth lateral sweep 0.00 -> 0.12 m at ~0.30 m/s (15 Hz camera, 66 ms/frame)
+        for (k in 1..6) {
+            val rawX = k * 0.02f
+            val ts = 1_000L + k * 66L
+            pLow = lowLat.onFaceDetected(rawX, 0.55f, ts)
+            pHigh = highLat.onFaceDetected(rawX, 0.55f, ts)
+        }
+        assertTrue(
+            "Higher audio latency (120 ms) must produce larger predictive lead during steady motion than 50 ms (high=${pHigh.xMeters} vs low=${pLow.xMeters})",
+            pHigh.xMeters > pLow.xMeters + 0.005f,
+        )
+
+        // Abrupt stop at 0.12 m: anti-overshoot guard must prevent overshooting past 0.125 m
+        var maxStopX = 0f
+        for (s in 1..4) {
+            val stopPose = highLat.onFaceDetected(0.12f, 0.55f, 1_000L + (6 + s) * 66L)
+            assertTrue("Predicted pose must remain finite on stop", stopPose.xMeters.isFinite())
+            if (stopPose.xMeters > maxStopX) maxStopX = stopPose.xMeters
+        }
+        assertTrue(
+            "Abrupt stop at 0.12 m with 120 ms audio latency must not overshoot > 5 mm (maxStopX=$maxStopX)",
+            maxStopX <= 0.125f,
+        )
+    }
 }
+

@@ -26,8 +26,10 @@ class HrirBank {
 
     private val ipsi = Array(3) { DoubleArray(TAPS) }
     private val contra = Array(3) { DoubleArray(TAPS) }
+    private val diffTaps = Array(3) { DoubleArray(TAPS) }
 
-    private val ringL = DoubleArray(TAPS)
+    // Double-length mirror ring buffer (2 * TAPS) so backward traversal needs zero wrap/mask
+    private val ringL = DoubleArray(TAPS * 2)
     private var writeIdx = 0
 
     var outDeltaL: Double = 0.0
@@ -92,20 +94,29 @@ class HrirBank {
      */
     fun process(inL: Double, inR: Double, profileIdx: Int) {
         val inS = 0.5 * (inL - inR)
-        ringL[writeIdx] = inS
+        val w = writeIdx
+        val ring = ringL
+        ring[w] = inS
+        ring[w + TAPS] = inS
 
-        val hI = ipsi[profileIdx.coerceIn(0, 2)]
-        val hC = contra[profileIdx.coerceIn(0, 2)]
-
-        var accS = 0.0
-        var rIdx = writeIdx
-        for (k in 0 until TAPS) {
-            accS += (hI[k] - hC[k]) * ringL[rIdx]
-            rIdx = (rIdx - 1) and MASK
+        val hD = diffTaps[profileIdx.coerceIn(0, 2)]
+        val base = w + TAPS
+        var acc0 = 0.0
+        var acc1 = 0.0
+        var acc2 = 0.0
+        var acc3 = 0.0
+        var k = 0
+        while (k < TAPS) {
+            val r = base - k
+            acc0 += hD[k] * ring[r]
+            acc1 += hD[k + 1] * ring[r - 1]
+            acc2 += hD[k + 2] * ring[r - 2]
+            acc3 += hD[k + 3] * ring[r - 3]
+            k += 4
         }
-        writeIdx = (writeIdx + 1) and MASK
+        writeIdx = (w + 1) and MASK
 
-        val deltaS = accS - inS
+        val deltaS = (acc0 + acc1) + (acc2 + acc3) - inS
         outDeltaL = deltaS
         outDeltaR = -deltaS
     }
@@ -186,6 +197,10 @@ class HrirBank {
                 hI[k] *= norm
                 hC[k] *= norm
             }
+        }
+        val hD = diffTaps[idx]
+        for (k in 0 until TAPS) {
+            hD[k] = hI[k] - hC[k]
         }
     }
 }
