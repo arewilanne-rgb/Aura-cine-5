@@ -471,7 +471,7 @@
         var s = settings;
         var pose = s.pose && s.pose.d > 0 ? s.pose : null;
         var distVal = Math.max(0.30, Math.min(1.10, (pose && isFinite(+pose.d) ? +pose.d : +s.dist) || 0.55));
-        var poseXVal = pose && isFinite(+pose.x) ? Math.max(-0.28, Math.min(0.28, +pose.x)) : (isFinite(+s.headOffset) ? Math.max(-0.28, Math.min(0.28, +s.headOffset)) : 0);
+        var poseXVal = pose && isFinite(+pose.x) ? Math.max(-0.20, Math.min(0.20, +pose.x)) : (isFinite(+s.headOffset) ? Math.max(-0.20, Math.min(0.20, +s.headOffset)) : 0);
         var xtcCalUsVal = isFinite(+s.xtcCalUs) ? Math.max(-60, Math.min(60, +s.xtcCalUs)) : 0;
         var rawHrtf = isFinite(+s.hrtfProfile) ? Math.round(+s.hrtfProfile) : -1;
         var hrtfProf = (rawHrtf >= 0 && rawHrtf <= 2) ? rawHrtf : (s.space === "aura" ? 2 : (s.cinema ? 1 : 0));
