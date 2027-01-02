@@ -1215,8 +1215,14 @@ class Limiter : DspStage {
                 refKPowerByMode[modeIdx] += kIntAlpha * (refInstPower - refKPowerByMode[modeIdx])
                 procKPowerByMode[modeIdx] += kIntAlpha * (procInstPower - procKPowerByMode[modeIdx])
             }
+            val abDlgSig = max(
+                frame.vocGateSmooth,
+                0.72 * frame.stemVoice * (1.0 - 0.75 * frame.stemMusic) *
+                    (1.0 - 0.85 * frame.musicPureScore) * frame.quietFloorGate *
+                    smoothStep(0.15, 0.35, frame.centerPurityEnv),
+            )
             if (frame.isBaselineLook &&
-                frame.vocGateSmooth >= 0.45 && frame.phraseCrestDbLive <= 15.0 &&
+                abDlgSig >= 0.45 && frame.phraseCrestDbLive <= 15.0 &&
                 frame.musicPureScore < 0.35 && frame.quietFloorGate > 0.20 &&
                 refInstPower > 1.0e-5 && procInstPower > 1.0e-5
             ) {
@@ -1329,6 +1335,12 @@ class Limiter : DspStage {
         val l6 = DspTuning.L6_Bs1770Match
         val modeIdx = frame.modeIdx
         if (frame.isNextOrCustom && frame.abMatchEnabled) {
+            val abDlgSig = max(
+                frame.vocGateSmooth,
+                0.72 * frame.stemVoice * (1.0 - 0.75 * frame.stemMusic) *
+                    (1.0 - 0.85 * frame.musicPureScore) * frame.quietFloorGate *
+                    smoothStep(0.15, 0.35, frame.centerPurityEnv),
+            )
             if (!frame.abMatchLocked) {
                 if (frame.isBaselineLook) {
                     val targetDb = (10.0 * log10((refKPowerByMode[modeIdx] + 1e-12) / (procKPowerByMode[modeIdx] + 1e-12)))
@@ -1336,7 +1348,7 @@ class Limiter : DspStage {
                     val diff = targetDb - abGainDbSmooth
                     if (abs(diff) > l6.DEADBAND_DB) {
                         val maxUpStep = if (abGainDbSmooth < 0.0 && diff > 0.0 &&
-                            frame.vocGateSmooth > 0.30 && frame.musicPureScore < 0.35
+                            abDlgSig > 0.30 && frame.musicPureScore < 0.35
                         ) {
                             max(maxAbStepDbPerCtrl, min(1.75 * maxAbStepDbPerCtrl, -abGainDbSmooth))
                         } else {
@@ -1378,11 +1390,11 @@ class Limiter : DspStage {
             val relAlpha = if (quietReliefTgt > abQuietReliefSm) abQuietAtkCtrl else abQuietRelCtrl
             abQuietReliefSm += relAlpha * (quietReliefTgt - abQuietReliefSm)
             val baseEffAbDb = if (dlgActiveFrames > 256 && abGainDbSmooth < 0.0 &&
-                frame.vocGateSmooth >= 0.35 && frame.musicPureScore < 0.35
+                abDlgSig >= 0.35 && frame.musicPureScore < 0.35
             ) {
                 val dlgTargetDb = (10.0 * log10((dlgKPowerRef + 1e-12) / (dlgKPowerProc + 1e-12))).coerceIn(-0.65, 0.0)
                 val anchoredAbDb = max(abGainDbSmooth, dlgTargetDb)
-                abGainDbSmooth + smoothStep(0.35, 0.70, frame.vocGateSmooth) * (anchoredAbDb - abGainDbSmooth)
+                abGainDbSmooth + smoothStep(0.35, 0.70, abDlgSig) * (anchoredAbDb - abGainDbSmooth)
             } else {
                 abGainDbSmooth
             }
