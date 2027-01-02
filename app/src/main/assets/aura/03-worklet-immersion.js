@@ -1420,6 +1420,8 @@ const tuneRejNext=isNext?(1-.92*this.tuneSing*(1-syllTuneEsc))*(1-.82*this.ptTPe
 // Protection anti-baisse vocale : si une parole syllabique est déjà verrouillée, un vrai choc grave (<180 Hz) ne casse pas dlgConf
 // [LOOP 10] Stem 1 (Voix pure) renforce l'ancrage vocal en bataille sans jamais fuir sur explosion pure ou musique anti-phase
 const nvSpkNext=isNext&&!this.heritage&&this.spkMix>.5&&this.stemVoice>1e-4;
+const cinLockRawEarly=(isNext&&!this.heritage)?Math.max(this.centerLock,.85*this.ss(.28,.58,mPurityRaw)*this.ss(.32,.65,(this.stemVoice||0)*(1-.75*(this.stemMusic||0)))*this.ss(.28,.58,vocBinPurity)):this.centerLock;
+this.cinLockEarly=cinLockRawEarly;
 const nvSyll=nvSpkNext?this.ss(.045,.16,Math.max(syllOscNext,this.syllMod)):0;
 const nvSyllOrVocDom=nvSpkNext?Math.max(nvSyll,this.ss(.55,.82,this.stemVoice-this.stemMusic)):1;
 const nvMusicVeto=nvSpkNext?((1-.80*this.musicPureScore)*(1-.75*this.stemMusic)*nvSyllOrVocDom):1;
@@ -1431,7 +1433,7 @@ const impRejNext=isNext?Math.max(activeSpeechShield,1-Math.min(1,1.35*Math.max(t
 // [P1] Fusion hybride stemVoice + L1/L2 avec gardes graduelles anti-musique & anti-explosion (zéro coupure brutale)
 const musFlexGuard=(isNextOrCust||this.heritage)?(1-this.ss(.42,.80,this.stemMusic)*(1-this.ss(.20,.50,this.stemVoice)*this.ss(.045,.16,Math.max(syllOscNext,this.syllMod*.85))))*(1-.84*this.singScore)*(1-.74*this.tuneSing*(1-this.ss(.10,.24,syllOscNext))):1;
 const explFlexGuard=(isNextOrCust||this.heritage)?(1-.94*explDrive*this.ss(.36,.95,nrHi)*(1-this.ss(5.2,10.2,vocPeakRatio))*(1-.82*explSpeechGrace)):1;
-const nsSpeechHybrid=((isNext||this.heritage)&&!this.neuralBypass)?(this.ss(nvSpkNext?.22:.26,nvSpkNext?.56:.64,this.stemVoice)*sigFloorGate*this.ss(nvSpkNext?.22:.36,nvSpkNext?.52:.72,this.centerLock)*this.ss(.042,.15,Math.max(syllOscNext,.85*this.pConf*this.syllMod,.75*this.syllMod))*this.ss(nvSpkNext?.18:.28,nvSpkNext?.48:.62,mPurityRaw)*this.ss(.0003,.0012,rmsFormant)*Math.max(this.ss(.14,.38,this.pConf),this.ss(6.2,10.5,vocPeakRatio))*(1-this.ss(.38,.72,this.stemSfx)*(1-.85*explSpeechGrace))*musFlexGuard*explFlexGuard*(nvSpkNext?nvMusicVeto:1)):0;
+const nsSpeechHybrid=((isNext||this.heritage)&&!this.neuralBypass)?(this.ss(nvSpkNext?.22:.26,nvSpkNext?.56:.64,this.stemVoice)*sigFloorGate*this.ss(nvSpkNext?.22:.36,nvSpkNext?.52:.72,cinLockRawEarly)*this.ss(.042,.15,Math.max(syllOscNext,.85*this.pConf*this.syllMod,.75*this.syllMod))*this.ss(nvSpkNext?.18:.28,nvSpkNext?.48:.62,mPurityRaw)*this.ss(.0003,.0012,rmsFormant)*Math.max(this.ss(.14,.38,this.pConf),this.ss(6.2,10.5,vocPeakRatio))*(1-this.ss(.38,.72,this.stemSfx)*(1-.85*explSpeechGrace))*musFlexGuard*explFlexGuard*(nvSpkNext?nvMusicVeto:1)):0;
 // [LOOP 2] Détection réaliste de voix parlée sur mix cinéma/musique (strictement isolée sur Aura Next / Sur-Mesure, immunisée musique/sub/impacts)
 const dlgCenterEff=(isNext&&!this.heritage)?Math.max(this.centerLock,.50*this.ss(.32,.62,vocBinPurity)):this.centerLock;
 const herFormantGuard=this.heritage?this.ss(.0009,.0068,eFormant/(eVoc+1e-18)):1;
@@ -1808,7 +1810,7 @@ const vocAdapt=isNext?(((!this.heritage&&spk>.5?(.50+1.00*bgMaskNeed):(.98+.66*b
 const cVoiceBase=P.cVoiceBase;
 const vCharDelta=this.calVoiceBody-1.0;
 const vBassDelta=vCharDelta;
-const vocStrictGate=sigFloorGate*dlgAny*this.centerLock*this.ss(.26,.60,mPurity)*(1-.85*this.singScore)*(1-.36*scMus);
+const vocStrictGate=sigFloorGate*dlgAny*(this.cinLockEarly??this.centerLock)*this.ss(.26,.60,mPurity)*(1-.85*this.singScore)*(1-.36*scMus);
 this.vocStrictGate=vocStrictGate;
 const cVoiceVoc=Math.max(.36,cVoiceBase*(1+vCharDelta*vocStrictGate));
 const vBassBoost=Math.max(0,vCharDelta)*vocStrictGate;
@@ -3487,7 +3489,7 @@ if(this.biteEnv>1e-6||this.fatDose>1e-6||this.deboxEnv>1e-6){
 this.biteEnv*=.98;this.biteMidEnv*=.98;this.biteMidEnvL*=.98;this.biteMidEnvR*=.98;this.biteCutSm*=.98;this.fatDose*=.995;this.deboxEnv*=.98;this.deboxBodyEnv*=.98;this.deboxCutSm*=.98;
 }
 }
-const abDlgRec=this.calMode===3&&!this.heritage&&this.abGainLin<1&&this.abGainTgt>this.abGainLin&&(this.dlgConf||0)>.30&&(this.musicPureScore||0)<.35;
+const abDlgRec=this.calMode===3&&!this.heritage&&this.abGainLin<1&&this.abGainTgt>this.abGainLin&&(Math.max(this.dlgConf||0,.72*this.stemVoice))>.30&&(this.musicPureScore||0)<.35;
 const abAlphaEff=isNextP?((this.abSettleBlk>0||(!this.heritage&&this.abGainTgt<this.abGainLin))?this.abAlphaLin:(abDlgRec?Math.min(this.abAlphaLin,this.abAlphaNext*1.75):this.abAlphaNext)):this.abAlphaLin;
 this.abGainLin+=abAlphaEff*(this.abGainTgt-this.abGainLin);
 let oL=preL*this.abGainLin,oR=preR*this.abGainLin;
