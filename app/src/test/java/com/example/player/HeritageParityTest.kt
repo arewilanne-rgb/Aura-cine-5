@@ -1154,5 +1154,135 @@ class HeritageParityTest {
         assertTrue("Voice-active H4 must stay strictly suppressed relative to pure sub (voc=$h4Voc vs spk=$h4Spk)", h4Voc < h4Spk * 0.20)
         assertTrue("Headphone H4 must stay strictly suppressed relative to speakers (hp=$h4Hp vs spk=$h4Spk)", h4Hp < h4Spk * 0.20)
     }
+
+    @Test
+    fun continuousVocalActivationInCinemaReverbAndBoundedAbDescent() {
+        val sampleRate = 48000.0
+        val vocal = com.example.player.dsp.VocalPlane()
+        val lim = com.example.player.dsp.Limiter()
+        vocal.prepare(sampleRate)
+        lim.prepare(sampleRate)
+        vocal.recomputeFilters(AuraCalMode.NEXT, com.example.player.dsp.LookSpec.NEUTRAL, 0.65, 0.0)
+
+        val f = com.example.player.dsp.DspFrame().apply {
+            isNextOrCustom = true
+            isBaselineLook = true
+            calMode = AuraCalMode.NEXT
+            modeIdx = 2
+            isExternalEffective = false
+            abMatchEnabled = true
+            abMatchLocked = false
+            deviceProfile = com.example.player.dsp.DeviceProfileSpec.TAB_S8_ULTRA
+            deviceEqMixSm = 1.0
+            smartAmpVolDrive = 1.0
+            lookOutGainLinSm = 1.0
+            midGainSm = 1.0
+            quietFloorGate = 1.0
+            voiceNorm = 0.65
+            voiceChestSpanDb = 2.2
+        }
+
+        // 1) 1.5 s loud action bed to push BS.1770 abGainDbSmooth negative
+        val actionFrames = (sampleRate * 1.5).toInt()
+        for (n in 0 until actionFrames) {
+            val t = n.toDouble() / sampleRate
+            val act = 0.26 * sin(2.0 * PI * 1000.0 * t)
+            f.rawL = act; f.rawR = act
+            f.refAlignedL = act; f.refAlignedR = act
+            f.mid = act; f.side = 0.0
+            f.vocGateSmooth = 0.0; f.stemVoice = 0.0; f.stemMusic = 0.6; f.stftSyllabicMod = 0.0
+            f.midOut = act * 1.45; f.sideBase = 0.0
+            lim.trackDryInput(act, act, f)
+            f.abGainLinSm = lim.abGainLin
+            lim.process(f)
+            if ((n and 63) == 63) lim.updateControlRate(f)
+        }
+
+        // 2) Deep male cinema phrase (F0 = 110 Hz, 3.8 Hz modulation) inside reverberant stereo bed (Side ≈ 0.6 * Mid)
+        val phraseFrames = (sampleRate * 1.8).toInt()
+        var tailGateSum = 0.0
+        var tailPresSum = 0.0
+        var tailCnt = 0
+        for (n in 0 until phraseFrames) {
+            val t = n.toDouble() / sampleRate
+            val syll = 0.45 + 0.55 * sin(2.0 * PI * 3.8 * t)
+            val v = syll * (
+                0.085 * sin(2.0 * PI * 110.0 * t) +
+                    0.065 * sin(2.0 * PI * 220.0 * t) +
+                    0.045 * sin(2.0 * PI * 720.0 * t) +
+                    0.032 * sin(2.0 * PI * 1850.0 * t)
+                )
+            val bedL = 0.048 * sin(2.0 * PI * 420.0 * t)
+            val bedR = -0.048 * sin(2.0 * PI * 420.0 * t)
+            val inL = v + bedL
+            val inR = v + bedR
+            f.rawL = inL; f.rawR = inR
+            f.refAlignedL = inL; f.refAlignedR = inR
+            f.mid = v; f.side = bedL
+            f.stftVocGate = 0.90
+            f.stftCenterPurity = 0.58 // < 0.75 reverberant mix
+            f.stftCoherence = 0.72
+            f.stftHarmonicity = 0.75
+            f.stftSyllabicMod = 0.28
+            f.stemVoice = 0.80
+            f.stemVoiceMaskMid = 0.80
+            f.stemVoicePres = 0.72
+            f.stemMusic = 0.12
+            f.musicPureScore = 0.0
+            f.zwickerExcessMask = 0.65
+            vocal.process(f)
+            if ((n and 63) == 63) vocal.updateControlRate(f)
+            f.sideBase = f.side
+            lim.trackDryInput(inL, inR, f)
+            f.abGainLinSm = lim.abGainLin
+            lim.process(f)
+            if ((n and 63) == 63) lim.updateControlRate(f)
+            if (n >= (sampleRate * 0.6).toInt()) {
+                tailGateSum += f.vocGateSmooth
+                tailPresSum += f.activeVocPresDb
+                tailCnt++
+            }
+        }
+        val avgGate = tailGateSum / tailCnt
+        val avgPresDb = tailPresSum / tailCnt
+        val effAbDb = 20.0 * log10(lim.abGainLin + 1e-12)
+        assertTrue("Continuous cinema vocal gate must stay active (>= 0.45, got $avgGate)", avgGate >= 0.45)
+        assertTrue("Active vocal presence boost must engage continuously (> 0.4 dB, got $avgPresDb)", avgPresDb > 0.4)
+        assertTrue("BS.1770 A/B gain must not crush deep male voice under -0.65 dB (got $effAbDb dB)", effAbDb >= -0.65)
+
+        // 3) Anti-phase music & pure centered cello must stay blocked (< 0.05)
+        vocal.reset()
+        f.stftVocGate = 0.0; f.vocGateSmooth = 0.0; f.stemVoice = 0.0; f.stemMusic = 0.95; f.musicPureScore = 0.95
+        f.stftCenterPurity = 0.0; f.stftCoherence = 0.0; f.stftSyllabicMod = 0.0
+        for (n in 0 until (sampleRate * 0.5).toInt()) {
+            val s = 0.15 * sin(2.0 * PI * 440.0 * n / sampleRate)
+            f.mid = 0.0; f.side = s
+            vocal.process(f)
+            if ((n and 63) == 63) vocal.updateControlRate(f)
+        }
+        assertTrue("Anti-phase music must keep vocal gate blocked (< 0.05, got ${f.vocGateSmooth})", f.vocGateSmooth < 0.05)
+        assertTrue("Anti-phase music must keep activeVocPresDb blocked (< 0.05, got ${f.activeVocPresDb})", f.activeVocPresDb < 0.05)
+
+        vocal.reset()
+        f.stftVocGate = 0.0; f.vocGateSmooth = 0.0; f.stemVoice = 0.0; f.stemMusic = 0.95; f.musicPureScore = 0.95
+        f.stftCenterPurity = 0.98; f.stftCoherence = 0.98; f.stftHarmonicity = 0.95; f.stftSyllabicMod = 0.0
+        for (n in 0 until (sampleRate * 0.5).toInt()) {
+            val t = n.toDouble() / sampleRate
+            val c = 0.16 * (sin(2.0 * PI * 130.8 * t) + 0.5 * sin(2.0 * PI * 261.6 * t))
+            f.mid = c; f.side = 0.0
+            vocal.process(f)
+            if ((n and 63) == 63) vocal.updateControlRate(f)
+        }
+        assertTrue("Centered solo cello must keep vocal gate blocked (< 0.05, got ${f.vocGateSmooth})", f.vocGateSmooth < 0.05)
+        assertTrue("Centered solo cello must keep activeVocPresDb blocked (< 0.05, got ${f.activeVocPresDb})", f.activeVocPresDb < 0.05)
+
+        // 4) V66 / CURRENT mode must keep activeVocPresDb strictly 0.0
+        f.isNextOrCustom = false; f.calMode = AuraCalMode.V66; f.vocGateSmooth = 0.85; f.stemVoice = 0.9
+        vocal.updateControlRate(f)
+        assertEquals("V66 must keep activeVocPresDb strictly 0.0", 0.0, f.activeVocPresDb, 0.0)
+        f.calMode = AuraCalMode.CURRENT
+        vocal.updateControlRate(f)
+        assertEquals("CURRENT must keep activeVocPresDb strictly 0.0", 0.0, f.activeVocPresDb, 0.0)
+    }
 }
 

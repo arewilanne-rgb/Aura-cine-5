@@ -1201,7 +1201,9 @@ class Limiter : DspStage {
             val neuralDemaskComp = 0.05 * frame.stemVoiceMasking *
                 frame.neuralVoiceRemix.coerceIn(0.0, 1.5) *
                 (1.0 - 0.85 * frame.musicPureScore)
-            val vAutoComp = (l6.VOC_AUTO_PWR_COMP + 0.14 * frame.softVocLiftDb) * frame.vocGateSmooth + neuralDemaskComp
+            val presPwrComp = 0.04 * frame.activeVocPresDb.coerceIn(0.0, 3.0) *
+                frame.vocGateSmooth * (1.0 - 0.80 * frame.musicPureScore)
+            val vAutoComp = (l6.VOC_AUTO_PWR_COMP + 0.14 * frame.softVocLiftDb) * frame.vocGateSmooth + presPwrComp + neuralDemaskComp
             val spComp = 0.015 * max(frame.sceneCrescendo, frame.stageBloom) *
                 frame.immersionNorm.coerceIn(0.0, 1.0) * (1.0 - 0.50 * smoothStep(12.5, 16.5, frame.inCrestDbLive))
             val vBoostPwrComp = 1.0 / (1.0 + vManComp + vAutoComp + spComp)
@@ -1218,7 +1220,8 @@ class Limiter : DspStage {
                 frame.musicPureScore < 0.35 && frame.quietFloorGate > 0.20 &&
                 refInstPower > 1.0e-5 && procInstPower > 1.0e-5
             ) {
-                val dlgProcPwr = 0.5 * (kProcL * kProcL + kProcR * kProcR) / (1.0 + vManComp + l6.VOC_AUTO_PWR_COMP * frame.vocGateSmooth)
+                val dlgProcPwr = 0.5 * (kProcL * kProcL + kProcR * kProcR) /
+                    (1.0 + vManComp + l6.VOC_AUTO_PWR_COMP * frame.vocGateSmooth + presPwrComp + 0.10 * frame.softVocLiftDb * frame.vocGateSmooth + neuralDemaskComp)
                 dlgKPowerRef += dlgKAlpha * (refInstPower - dlgKPowerRef)
                 dlgKPowerProc += dlgKAlpha * (dlgProcPwr - dlgKPowerProc)
                 dlgActiveFrames++
@@ -1332,7 +1335,14 @@ class Limiter : DspStage {
                         .coerceIn(l6.TARGET_MIN_DB, l6.TARGET_MAX_DB)
                     val diff = targetDb - abGainDbSmooth
                     if (abs(diff) > l6.DEADBAND_DB) {
-                        abGainDbSmooth += diff.coerceIn(-maxAbStepDbPerCtrl, maxAbStepDbPerCtrl)
+                        val maxUpStep = if (abGainDbSmooth < 0.0 && diff > 0.0 &&
+                            frame.vocGateSmooth > 0.30 && frame.musicPureScore < 0.35
+                        ) {
+                            max(maxAbStepDbPerCtrl, min(1.75 * maxAbStepDbPerCtrl, -abGainDbSmooth))
+                        } else {
+                            maxAbStepDbPerCtrl
+                        }
+                        abGainDbSmooth += diff.coerceIn(-maxAbStepDbPerCtrl, maxUpStep)
                     }
                 } else {
                     val diff = -abGainDbSmooth
@@ -1370,7 +1380,7 @@ class Limiter : DspStage {
             val baseEffAbDb = if (dlgActiveFrames > 256 && abGainDbSmooth < 0.0 &&
                 frame.vocGateSmooth >= 0.35 && frame.musicPureScore < 0.35
             ) {
-                val dlgTargetDb = (10.0 * log10((dlgKPowerRef + 1e-12) / (dlgKPowerProc + 1e-12))).coerceIn(-1.5, 0.0)
+                val dlgTargetDb = (10.0 * log10((dlgKPowerRef + 1e-12) / (dlgKPowerProc + 1e-12))).coerceIn(-0.65, 0.0)
                 val anchoredAbDb = max(abGainDbSmooth, dlgTargetDb)
                 abGainDbSmooth + smoothStep(0.35, 0.70, frame.vocGateSmooth) * (anchoredAbDb - abGainDbSmooth)
             } else {

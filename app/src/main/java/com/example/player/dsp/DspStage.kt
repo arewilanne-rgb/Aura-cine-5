@@ -467,6 +467,7 @@ class DspFrame {
     var sceneCrescendo: Double = 0.0
     var stageBloom: Double = 0.0
     var softVocLiftDb: Double = 0.0
+    var activeVocPresDb: Double = 0.0
     var midOut: Double = 0.0
 
     // Inter-stage state written by SidePlane

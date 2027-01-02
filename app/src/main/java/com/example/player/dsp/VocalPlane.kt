@@ -107,6 +107,7 @@ class VocalPlane : DspStage {
     private var lastAppliedChestBoostDb = Double.NaN
     private var lastAppliedWarmthBoostDb = Double.NaN
     private var lastAppliedCharPresDb = 0.0
+    private var nextSpkCharSm = 0.0
     private var curV66ClarityDb = Double.NaN
     private var curPresenceDb = Double.NaN
     private var curBreathDb = Double.NaN
@@ -233,6 +234,7 @@ class VocalPlane : DspStage {
         lastAppliedChestBoostDb = Double.NaN
         lastAppliedWarmthBoostDb = Double.NaN
         lastAppliedCharPresDb = 0.0
+        nextSpkCharSm = 0.0
         curV66ClarityDb = Double.NaN
         curPresenceDb = Double.NaN
         curBreathDb = Double.NaN
@@ -381,7 +383,10 @@ class VocalPlane : DspStage {
         val vocGate = if (effNextOrCustom) {
             val harmWeight = l1.HARM_WEIGHT_BASE + l1.HARM_WEIGHT_SPAN * smoothStep(0.14, 0.42, frame.stftHarmonicity)
             val cohWeight = l1.COH_WEIGHT_BASE_NEXT + l1.COH_WEIGHT_SPAN_NEXT * smoothStep(0.24, 0.62, frame.stftCoherence)
-            val validatedTimeGate = rawTimeVocGate * harmWeight * cohWeight
+            val pureMusRej = 1.0 - 0.95 * smoothStep(0.45, 0.80, frame.musicPureScore) *
+                (1.0 - smoothStep(0.08, 0.22, frame.stftSyllabicMod)) *
+                (1.0 - smoothStep(0.25, 0.55, frame.stemVoice))
+            val validatedTimeGate = rawTimeVocGate * harmWeight * cohWeight * pureMusRej
             val discreteFloor = if (frame.hasDiscreteMultichannel) {
                 smoothStep(0.008, 0.045, discreteCenterCue) * speechProb * 0.85
             } else {
@@ -787,10 +792,24 @@ class VocalPlane : DspStage {
         val chestDb = (chestVoicePortion + frame.look.chestExtraDb + frame.vBassDelta * l1.CHAR_CHEST_SLOPE_DB * frame.vocGateSmooth + morphDeltaDb + fmChestDb)
             .coerceIn(-3.0, 7.8)
         val centerLock = smoothStep(0.86, 0.96, centerPurityEnv)
+        val cinemaCenterLock = max(
+            centerLock,
+            0.85 * smoothStep(0.28, 0.58, centerPurityEnv) *
+                smoothStep(0.32, 0.65, frame.stemVoice * (1.0 - 0.75 * frame.stemMusic)) *
+                smoothStep(0.28, 0.58, frame.stftCoherence),
+        )
         val nextSpkSpeechCharGate = if (frame.calMode == AuraCalMode.NEXT && !frame.isExternalEffective) {
-            frame.vocGateSmooth * smoothStep(0.08, 0.24, frame.stftSyllabicMod) *
-                (1.0 - 0.85 * frame.musicPureScore) * frame.quietFloorGate * centerLock
+            val syllOrStem = max(
+                smoothStep(0.08, 0.24, frame.stftSyllabicMod),
+                0.72 * smoothStep(0.40, 0.72, frame.stemVoice * (1.0 - 0.80 * frame.stemMusic)),
+            )
+            val rawNextSpkChar = frame.vocGateSmooth * syllOrStem *
+                (1.0 - 0.85 * frame.musicPureScore) * frame.quietFloorGate * cinemaCenterLock
+            // Maintien fluide inter-syllabique (attaque ~35 ms / relâche ~220 ms en contrôle /64)
+            nextSpkCharSm += (if (rawNextSpkChar > nextSpkCharSm) 0.037 else 0.006) * (rawNextSpkChar - nextSpkCharSm)
+            nextSpkCharSm
         } else {
+            nextSpkCharSm = 0.0
             0.0
         }
         val natWarmSpkDb = if (frame.isNextOrCustom && !frame.isExternalEffective) {
@@ -835,6 +854,7 @@ class VocalPlane : DspStage {
         } else {
             rawCharPresDb
         }
+        frame.activeVocPresDb = if (frame.isNextOrCustom) max(0.0, charPresDb) else 0.0
         val activeChestHz = if (frame.isNextOrCustom) l1.CHEST_HZ_NEXT else l1.CHEST_HZ
         val activeChestQ = if (frame.isNextOrCustom) l1.CHEST_Q_NEXT else l1.CHEST_Q
         val activeWarmthQ = if (frame.isNextOrCustom) l1.WARMTH_Q_NEXT else l1.WARMTH_Q
