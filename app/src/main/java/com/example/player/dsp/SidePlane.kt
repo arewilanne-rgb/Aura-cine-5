@@ -216,20 +216,37 @@ class SidePlane : DspStage {
         }
         val effMusicPure = if (isNextOrCustom) kotlin.math.max(frame.musicPureScore, 0.82 * neuralMusicPure) else 0.0
         val musicMudEase = if (isNextOrCustom) (1.0 - l9.MUD_CARVE_EASE * effMusicPure) else 1.0
-        if (vocGate > 1e-3 && (isNextOrCustom || frame.vBassDelta > 0.0)) {
+        val mud225CutRaw = if (vocGate > 1e-3 && (isNextOrCustom || frame.vBassDelta > 0.0)) {
             val baseCarve = if (isNextOrCustom) l5.SIDE_MUD_BASE_CARVE * vocGate else 0.0
             val extraCarve = if (frame.vBassDelta > 0.0) {
                 (l5.SIDE_MUD_EXTRA_SLOPE * frame.vBassDelta * vocGate).coerceAtMost(l5.SIDE_MUD_EXTRA_SLOPE)
             } else {
                 0.0
             }
-            sideOut -= (baseCarve + extraCarve).coerceAtMost(l5.SIDE_MUD_CARVE_CAP) * musicMudEase * sideLowMid
+            (baseCarve + extraCarve).coerceAtMost(l5.SIDE_MUD_CARVE_CAP) * musicMudEase
+        } else {
+            0.0
         }
 
         // Aura Next speakers-only lateral low-mid cleanup (285 Hz) & adaptive silky >7.5 kHz cinema air
+        val lowMid285Sig = if (spkNext) sideLowMidCleanBand.process(sideSpatial) else 0.0
+        val lowMid285CutRaw = if (spkNext) l5.SIDE_LOW_MID_CLEAN_MIX * (0.55 + 0.45 * vocGate) * musicMudEase else 0.0
+        val nmSigPre = if (isNextOrCustom) neuralAntiMudBand.process(sideSpatial) else 0.0
+        val nm225CutRaw = if (isNextOrCustom) {
+            val vRemixPre = frame.neuralVoiceRemix.coerceIn(0.0, 1.5)
+            val maskRealPre = smoothStep(0.14, 0.56, frame.barkSideDuckAvg)
+            val ovThrPre = smoothStep(0.18, 0.50, frame.stemLowOverlap) * (0.18 + 0.82 * maskRealPre)
+            (l10.ANTI_MUD_SIDE_CUT_MAX * ovThrPre * vRemixPre).coerceAtMost(0.30)
+        } else {
+            0.0
+        }
+        val sideMudSum = mud225CutRaw + lowMid285CutRaw + nm225CutRaw
+        val sideMudScale = if (isNextOrCustom && sideMudSum > 0.32) 0.32 / sideMudSum else 1.0
+        if (mud225CutRaw > 1e-4) {
+            sideOut -= (mud225CutRaw * sideMudScale) * sideLowMid
+        }
         if (spkNext) {
-            val lowMid285 = sideLowMidCleanBand.process(sideSpatial)
-            sideOut -= l5.SIDE_LOW_MID_CLEAN_MIX * (0.55 + 0.45 * vocGate) * musicMudEase * lowMid285
+            sideOut -= (lowMid285CutRaw * sideMudScale) * lowMid285Sig
 
             val absS = abs(sideOut)
             sidePeakEnv += (if (absS > sidePeakEnv) silkPeakAtk else silkPeakRel) * (absS - sidePeakEnv)
@@ -311,14 +328,10 @@ class SidePlane : DspStage {
             val cradleDelta = sideVocShaped * offCenterPanMatch - sideVocBand
             val microAdd = (sideAbove480 + cradleDelta) * (sideMicroLift - 1.0)
             sideOut = (sideOut + cradleDelta + airSfxLift * sideAirHigh * sideMicroLift + microAdd) * sfWidthMul
-            // [LOOP 10 v2] Neural 225 Hz overlap anti-mud pocket on Side (0.00 dB at 82 Hz & 0.00 dB on solo voice/music)
-            val nmSig = neuralAntiMudBand.process(sideSpatial)
-            val vRemix = frame.neuralVoiceRemix.coerceIn(0.0, 1.5)
-            val maskReal = smoothStep(0.14, 0.56, frame.barkSideDuckAvg)
-            val ovThr = smoothStep(0.18, 0.50, frame.stemLowOverlap) * (0.18 + 0.82 * maskReal)
-            val nmCut = (l10.ANTI_MUD_SIDE_CUT_MAX * ovThr * vRemix).coerceAtMost(0.30)
+            // [LOOP 10 v2] Neural 225 Hz overlap anti-mud pocket on Side (bounded with sideMudBand & sideLowMidCleanBand <= 0.32)
+            val nmCut = nm225CutRaw * sideMudScale
             if (nmCut > 1e-4) {
-                sideOut -= nmCut * nmSig
+                sideOut -= nmCut * nmSigPre
             }
         } else {
             vocSplit1Lp *= 0.98

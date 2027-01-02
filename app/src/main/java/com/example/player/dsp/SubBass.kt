@@ -31,6 +31,9 @@ class SubBass : DspStage {
     private val quadHarmBp = MonoBiquad()
     private val quadHarmLpf1 = MonoBiquad()
     private val quadHarmLpf2 = MonoBiquad()
+    private val subH4Lpf = MonoBiquad()
+    private val hilbertH4 = HilbertSubPhaseSplitter()
+    private val vpH4Bp = MonoBiquad()
     private val impactHfHpf = MonoBiquad()
     private val subInfraLp = MonoBiquad()
     private val tabletDemudBand = StereoBiquad()
@@ -119,6 +122,10 @@ class SubBass : DspStage {
         // 4th-order LR/Butterworth 142 Hz brickwall filter focuses physical bass in 75–135 Hz with zero vocal chest bleed
         quadHarmLpf1.setLowPass(sampleRateHz, l4.QUAD_HARM_BRICKWALL_HZ, 0.7071)
         quadHarmLpf2.setLowPass(sampleRateHz, l4.QUAD_HARM_BRICKWALL_HZ, 0.7071)
+        // Virtual Pitch H4 strictly decoupled (<46 Hz -> 120-195 Hz; zero touch to H3 / 222 Hz vocal chest)
+        subH4Lpf.setLowPass(sampleRateHz, 46.0, 0.7071)
+        hilbertH4.configure(sampleRateHz)
+        vpH4Bp.setBandPass(sampleRateHz, 150.0, 1.9)
         // > 2 kHz spectral rise verifier confirming wide-band impact front (rejects low-only swells)
         impactHfHpf.setHighPass(sampleRateHz, l4.IMPACT_HF_HPF_HZ, 0.7071)
         // < 48 Hz infrasonic excursion monitor for small tablet speakers
@@ -190,6 +197,9 @@ class SubBass : DspStage {
         quadHarmBp.resetState()
         quadHarmLpf1.resetState()
         quadHarmLpf2.resetState()
+        subH4Lpf.resetState()
+        hilbertH4.resetState()
+        vpH4Bp.resetState()
         impactHfHpf.resetState()
         subInfraLp.resetState()
         tabletDemudBand.resetState()
@@ -585,6 +595,37 @@ class SubBass : DspStage {
                 subTotalL -= demudCut * dmL
                 subTotalR -= demudCut * dmR
             }
+        }
+
+        // Virtual Pitch H4 (120-195 Hz) strictly decoupled from H3/quadHarm:
+        // speaker-only Next/Custom, 0.0 on stemVoice/vocGate/headphones/V66/CURRENT, halved under active cleanBass
+        if (spkNext && frame.subBoostSm > 1e-4 && frame.stemVoice < 0.30 && vocGate < 0.35) {
+            val cbActiveH4 = if (frame.stemBassClean > 1e-3 && frame.neuralBassDepth > 1e-3) {
+                smoothStep(0.05, 0.35, frame.stemBassClean * frame.neuralBassDepth)
+            } else {
+                0.0
+            }
+            val deep46 = subH4Lpf.process(lowM)
+            hilbertH4.process(deep46)
+            val qx = hilbertH4.iOut
+            val qy = hilbertH4.qOut
+            val rqSq = qx * qx + qy * qy
+            val rq = sqrt(rqSq + 1e-12)
+            val gqn = rq / (rq + 0.0055)
+            val x2 = qx * qx
+            val y2 = qy * qy
+            val h4Raw = gqn * (x2 * x2 - 6.0 * x2 * y2 + y2 * y2) / (rqSq * rq + 1e-12)
+            val h4Band = vpH4Bp.process(h4Raw)
+            val h4VoiceCut = (1.0 - smoothStep(0.08, 0.25, frame.stemVoice)) * (1.0 - smoothStep(0.12, 0.35, vocGate))
+            val h4CleanBassScale = 1.0 - 0.50 * cbActiveH4
+            val h4LevelGate = smoothStep(0.004, 0.020, rq) * frame.quietFloorGate
+            val h4Scale = (frame.subBoostSm / 0.24).coerceIn(0.32, lk.quadCap)
+            val vpH4 = h4Band * 0.14 * h4Scale * h4VoiceCut * h4CleanBassScale * h4LevelGate * harmSelfBackoff * riserVeto
+            subTotalL += vpH4
+            subTotalR += vpH4
+        } else {
+            subH4Lpf.process(0.0)
+            vpH4Bp.process(0.0)
         }
 
         // Dedicated Sub-Bus Anti-IMD Limiter (catches massive sub peaks before they can intermodulate voices)

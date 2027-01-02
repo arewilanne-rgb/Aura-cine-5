@@ -979,4 +979,180 @@ class HeritageParityTest {
             g1350Gentle > g1350 - 0.5,
         )
     }
+
+    @Test
+    fun postSceneSoftBaritoneIsRelievedByPhraseCrestAndMacroRelief() {
+        val lim = Limiter()
+        lim.prepare(sampleRate.toDouble())
+        val frame = com.example.player.dsp.DspFrame()
+        frame.sampleRateHz = sampleRate.toDouble()
+        frame.isNextOrCustom = true
+        frame.modeIdx = 3
+        frame.abMatchEnabled = true
+        frame.abMatchLocked = false
+        frame.isBaselineLook = true
+        frame.quietFloorGate = 1.0
+        frame.musicPureScore = 0.0
+        frame.sceneCrescendo = 0.0
+        frame.impactBoost = 1.0
+        frame.stemSfx = 0.0
+        frame.stemMusic = 0.0
+        frame.stftSyllabicMod = 0.02 // low HF syllabic energy typical of deep gentle male voice
+        frame.stemVoice = 0.72
+        frame.vocGateSmooth = 0.65
+        frame.sfMacroGainDb = -2.2
+
+        // 1) Simulate loud action peak burst (0.5 s)
+        val burstFrames = (sampleRate * 0.5).toInt()
+        for (i in 0 until burstFrames) {
+            val s = 0.85 * sin(2.0 * PI * 90.0 * i / sampleRate)
+            lim.trackDryInput(s, s, frame)
+        }
+        val peakBurstCrest = frame.inCrestDbLive
+        assertTrue("Burst should register cleanly (inCrest=$peakBurstCrest)", peakBurstCrest >= 2.0)
+
+        // Single sharp impulse peak to create classic post-impact crest ghost
+        lim.trackDryInput(0.95, 0.95, frame)
+        assertTrue("Impulse must raise inCrestDbLive", frame.inCrestDbLive > 6.0)
+
+        // 2) Follow with 1.2 s of soft baritone speech (0.03 peak)
+        val tailFrames = (sampleRate * 1.2).toInt()
+        for (i in 0 until tailFrames) {
+            val t = i.toDouble() / sampleRate
+            val syll = 0.5 + 0.5 * sin(2.0 * PI * 3.5 * t)
+            val s = syll * 0.03 * sin(2.0 * PI * 120.0 * t)
+            lim.trackDryInput(s, s, frame)
+            if ((i and 63) == 0) {
+                lim.updateControlRate(frame)
+            }
+        }
+        // phraseCrestDbLive recovers much faster than slow LR4 inCrestDbLive
+        assertTrue(
+            "phraseCrestDbLive (${frame.phraseCrestDbLive}) must recover below inCrestDbLive (${frame.inCrestDbLive}) after loud impact",
+            frame.phraseCrestDbLive < frame.inCrestDbLive - 2.0 && frame.phraseCrestDbLive < 13.0,
+        )
+        // Negative sfMacroGainDb (-2.2 dB) must be significantly relieved on quiet deep voice
+        val effMacroGainDb = 20.0 * log10(lim.abGainLin + 1e-12)
+        assertTrue(
+            "Quiet deep voice must relieve negative sfMacroGainDb (-2.2 dB -> $effMacroGainDb dB)",
+            effMacroGainDb > -1.55,
+        )
+
+        // 3) Verify abMatchEnabled == false leaves abGainLin == 1.0 (no stray pull-down)
+        frame.abMatchEnabled = false
+        lim.updateControlRate(frame)
+        assertEquals("Disabled abMatch must keep abGainLin == 1.0", 1.0, lim.abGainLin, 1e-12)
+
+        // 4) Verify soft baritone retains more 185 Hz body than normal-level baritone (level-gated baritoneCut)
+        val baritoneSoft = FloatArray((sampleRate * 1.4).toInt() * 2)
+        val baritoneLoud = FloatArray(baritoneSoft.size)
+        for (n in 0 until baritoneSoft.size / 2) {
+            val t = n.toDouble() / sampleRate
+            val syll = 0.55 + 0.45 * sin(2.0 * PI * 4.0 * t)
+            val vSoft = syll * (0.025 * sin(2.0 * PI * 185.0 * t) + 0.009 * sin(2.0 * PI * 720.0 * t) + 0.006 * sin(2.0 * PI * 1850.0 * t))
+            val vLoud = syll * (0.22 * sin(2.0 * PI * 185.0 * t) + 0.08 * sin(2.0 * PI * 720.0 * t) + 0.05 * sin(2.0 * PI * 1850.0 * t))
+            baritoneSoft[n * 2] = vSoft.toFloat(); baritoneSoft[n * 2 + 1] = vSoft.toFloat()
+            baritoneLoud[n * 2] = vLoud.toFloat(); baritoneLoud[n * 2 + 1] = vLoud.toFloat()
+        }
+        fun toneGain185(inp: FloatArray, out: FloatArray): Double {
+            val start = (sampleRate * 0.6).toInt()
+            val total = inp.size / 2
+            var reI = 0.0; var imI = 0.0; var reO = 0.0; var imO = 0.0
+            for (i in start until total) {
+                val a = 2.0 * PI * 185.0 * (i - start) / sampleRate
+                val c = cos(a); val s = sin(a)
+                val mi = 0.5 * (inp[i * 2] + inp[i * 2 + 1])
+                val mo = 0.5 * (out[i * 2] + out[i * 2 + 1])
+                reI += mi * c; imI -= mi * s
+                reO += mo * c; imO -= mo * s
+            }
+            return 20.0 * log10((kotlin.math.hypot(reO, imO) + 1e-9) / (kotlin.math.hypot(reI, imI) + 1e-9))
+        }
+        val cfgNext = AuraNativeDspProcessor.DspConfig(
+            calMode = AuraCalMode.NEXT,
+            voice = 0.65f,
+            abMatchEnabled = false,
+            tabS8UltraCalEnabled = false,
+        )
+        val softGain = toneGain185(baritoneSoft, runFloatStereo(cfgNext, baritoneSoft))
+        val loudGain = toneGain185(baritoneLoud, runFloatStereo(cfgNext, baritoneLoud))
+        assertTrue(
+            "Soft baritone ($softGain dB) must keep more 185 Hz body than loud baritone ($loudGain dB)",
+            softGain > loudGain + 0.4,
+        )
+    }
+
+    @Test
+    fun slidingHpfAndVirtualPitchH4RespectAntiStackingAndBypass() {
+        val sampleRate = 48000.0
+        val lim = com.example.player.dsp.Limiter()
+        lim.prepare(sampleRate)
+        val frame = com.example.player.dsp.DspFrame().apply {
+            isNextOrCustom = true
+            calMode = AuraCalMode.NEXT
+            isExternalEffective = false
+            deviceProfile = com.example.player.dsp.DeviceProfileSpec.TAB_S8_ULTRA
+            deviceEqMixSm = 1.0
+            smartAmpVolDrive = 1.0
+            abMatchEnabled = false
+            lookOutGainLinSm = 1.0
+        }
+        // Heavy 50 Hz excursion slides TPT HPF upward from 58 Hz toward 92 Hz
+        for (n in 0 until (sampleRate * 0.40).toInt()) {
+            val s = 0.65 * sin(2.0 * PI * 50.0 * n / sampleRate)
+            frame.midOut = s
+            frame.sideBase = 0.0
+            frame.subTotalL = 0.0
+            frame.subTotalR = 0.0
+            lim.process(frame)
+        }
+        val activeHpHz = lim.lastS8uSlideHpHz
+        assertTrue("Sliding TPT HPF must rise under heavy 50 Hz excursion (got $activeHpHz Hz)", activeHpHz > 68.0 && activeHpHz <= 92.1)
+
+        // Switching to headphones resets sliding HPF strictly back to 58 Hz
+        frame.isExternalEffective = true
+        frame.deviceProfile = com.example.player.dsp.DeviceProfileSpec.HEADPHONES
+        frame.deviceEqMixSm = 0.0
+        lim.process(frame)
+        assertEquals("Headphone bypass must reset sliding HPF to 58.0 Hz", 58.0, lim.lastS8uSlideHpHz, 1e-9)
+
+        // Virtual Pitch H4: active on pure 38 Hz sub (4*38 = 152 Hz) on speakers, strictly 0 on voice & headphones
+        val sub = com.example.player.dsp.SubBass()
+        sub.prepare(sampleRate)
+        fun measureH4At152(vocGate: Double, stemVoice: Double, external: Boolean): Double {
+            sub.reset()
+            val f = com.example.player.dsp.DspFrame().apply {
+                isNextOrCustom = true
+                calMode = AuraCalMode.NEXT
+                isExternalEffective = external
+                subBoostSm = 0.24
+                punchScale = 0.20
+                quietFloorGate = 1.0
+                vocGateSmooth = vocGate
+                this.stemVoice = stemVoice
+                riserVeto = 1.0
+            }
+            val start = (sampleRate * 0.15).toInt()
+            val total = (sampleRate * 0.35).toInt()
+            var re = 0.0; var im = 0.0
+            for (n in 0 until total) {
+                val x = 0.25 * sin(2.0 * PI * 38.0 * n / sampleRate)
+                f.mid = x; f.side = 0.0; f.sigL = x; f.sigR = x
+                sub.process(f)
+                if (n >= start) {
+                    val a = 2.0 * PI * 152.0 * (n - start) / sampleRate
+                    val out = 0.5 * (f.subTotalL + f.subTotalR)
+                    re += out * cos(a); im -= out * sin(a)
+                }
+            }
+            return kotlin.math.hypot(re, im) / (total - start) * 2.0
+        }
+        val h4Spk = measureH4At152(vocGate = 0.0, stemVoice = 0.0, external = false)
+        val h4Voc = measureH4At152(vocGate = 0.85, stemVoice = 0.80, external = false)
+        val h4Hp = measureH4At152(vocGate = 0.0, stemVoice = 0.0, external = true)
+        assertTrue("38 Hz speaker sub must emit H4 virtual pitch around 152 Hz (got $h4Spk)", h4Spk > 0.002)
+        assertTrue("Voice-active H4 must stay strictly suppressed relative to pure sub (voc=$h4Voc vs spk=$h4Spk)", h4Voc < h4Spk * 0.20)
+        assertTrue("Headphone H4 must stay strictly suppressed relative to speakers (hp=$h4Hp vs spk=$h4Spk)", h4Hp < h4Spk * 0.20)
+    }
 }
+

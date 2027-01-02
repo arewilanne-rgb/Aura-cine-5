@@ -89,6 +89,7 @@ class VocalPlane : DspStage {
     private var orchSideEnv = 0.0
     private var vocLoEnv = 0.0
     private var vocMidRefEnv = 0.0
+    private var lastLoRatio = 0.0
     private var vocMorphChestDeltaDb = 0.0
     private var microAttFastAtk = 0.025
     private var microAttFastRel = 0.0017
@@ -207,6 +208,7 @@ class VocalPlane : DspStage {
         orchSideEnv = 0.0
         vocLoEnv = 0.0
         vocMidRefEnv = 0.0
+        lastLoRatio = 0.0
         vocMorphChestDeltaDb = 0.0
         microAttFast = 0.0
         microAttSlow = 0.0
@@ -246,12 +248,12 @@ class VocalPlane : DspStage {
         val baseChestGainDb = (prof.chestStaticRatio * voiceChestSpanDb + look.chestExtraDb)
             .coerceIn(-2.0, 6.4)
         val tgtV66ClarityDb = if (isNextOrCustom) {
-            (1.35 + 0.65 * voiceNorm + look.v66ClarityExtraDb * 0.40).coerceIn(-1.5, l1.CLARITY_MAX_DB_NEXT)
+            (0.70 + 0.45 * voiceNorm + look.v66ClarityExtraDb * 0.40).coerceIn(-1.5, l1.CLARITY_MAX_DB_NEXT)
         } else {
             0.0
         }
         val tgtPresenceDb = if (isNextOrCustom) {
-            ((1.90 + 1.02 * voiceNorm) * prof.presenceScale + look.presExtraDb * 0.45)
+            ((0.85 + 0.65 * voiceNorm) * prof.presenceScale + look.presExtraDb * 0.45)
                 .coerceIn(-2.0, l1.PRESENCE_MAX_DB_NEXT)
         } else {
             ((1.8 + 3.2 * voiceNorm) * prof.presenceScale + look.presExtraDb)
@@ -377,7 +379,7 @@ class VocalPlane : DspStage {
             val nvQuietVeto = frame.quietFloorGate
             val nvAntiPhaseVeto = smoothStep(0.10, 0.30, frame.centerPurityEnv) *
                 smoothStep(0.18, 0.48, frame.stftCoherence) *
-                smoothStep(0.08, 0.28, frame.stftHarmonicity)
+                (0.20 + 0.80 * smoothStep(0.06, 0.26, frame.stftHarmonicity))
             val nvSyllOrVocDom = max(
                 smoothStep(0.045, 0.16, frame.stftSyllabicMod),
                 smoothStep(0.55, 0.82, frame.stemVoice - frame.stemMusic),
@@ -532,12 +534,14 @@ class VocalPlane : DspStage {
             vocLoEnv += (if (absMorphLo > vocLoEnv) grainAtk else grainRel) * (absMorphLo - vocLoEnv)
             vocMidRefEnv += (if (absMorphMid > vocMidRefEnv) grainAtk else grainRel) * (absMorphMid - vocMidRefEnv)
             val loRatio = vocLoEnv / (vocMidRefEnv + 0.004)
+            lastLoRatio = loRatio
             val baritoneScale = if (frame.calMode == AuraCalMode.CUSTOM && !frame.isExternalEffective) {
                 1.0 + 0.35 * l1.VOC_NAT_LOW_CUT_MAX
             } else {
                 1.0
             }
-            val baritoneCut = l1.VOC_MORPH_BARITONE_CUT_DB * baritoneScale * smoothStep(0.78, 1.35, loRatio)
+            val bariLevelGate = smoothStep(0.012, 0.030, midEnvSlow)
+            val baritoneCut = l1.VOC_MORPH_BARITONE_CUT_DB * baritoneScale * bariLevelGate * smoothStep(0.78, 1.35, loRatio)
             val thinLift = l1.VOC_MORPH_THIN_LIFT_DB * (1.0 - smoothStep(0.24, 0.44, loRatio)) * smoothStep(0.002, 0.012, vocMidRefEnv)
             vocMorphChestDeltaDb = (thinLift - baritoneCut) * vocGate * (1.0 - 0.85 * frame.musicPureScore)
 
@@ -622,7 +626,8 @@ class VocalPlane : DspStage {
                     (1.0 - 0.85 * frame.musicPureScore) *
                     frame.quietFloorGate
                 val tensionSafe = 1.0 - 0.85 * (tensionDuckSm / l1.TENSION_GUARD_MAX_CUT).coerceIn(0.0, 1.0)
-                val dmGain = (l10.VOICE_DEMASK_MAX_GAIN * frame.stemVoiceMasking * vRemix * (0.20 + 0.80 * maskReal) * spokenGate * tensionSafe)
+                val demaskAntiStack = 1.0 - 0.55 * (lastAppliedCharPresDb / 2.2).coerceIn(0.0, 1.0)
+                val dmGain = (l10.VOICE_DEMASK_MAX_GAIN * frame.stemVoiceMasking * vRemix * (0.20 + 0.80 * maskReal) * spokenGate * tensionSafe * demaskAntiStack)
                     .coerceAtMost(0.28)
                 if (dmGain > 1e-4) {
                     midOut += dmGain * dmSig
@@ -631,6 +636,7 @@ class VocalPlane : DspStage {
         } else {
             vocLoEnv *= 0.98
             vocMidRefEnv *= 0.98
+            lastLoRatio = 0.0
             vocMorphChestDeltaDb = 0.0
             orchGrainEnv *= 0.98
             orchSideEnv *= 0.98
@@ -666,8 +672,13 @@ class VocalPlane : DspStage {
                 macroSceneEnv += (if (sceneAbs > macroSceneEnv) macroEnvAtk else macroEnvRel) * (sceneAbs - macroSceneEnv)
             }
             phraseVocEnv += (if (absMidVoc > phraseVocEnv) phraseEnvAtk else phraseEnvRel) * (absMidVoc - phraseVocEnv)
+            val lowBodyCue = smoothStep(0.45, 0.85, lastLoRatio) * (1.0 - smoothStep(0.014, 0.030, midEnvSlow))
+            val softSyllOrStem = max(
+                smoothStep(0.08, 0.28, frame.stftSyllabicMod),
+                0.68 * lowBodyCue * smoothStep(0.35, 0.68, frame.stemVoice * (1.0 - 0.80 * frame.musicPureScore) * (1.0 - 0.75 * frame.stemMusic)),
+            )
             val softVocGate = smoothStep(0.18, 0.52, vocGate) *
-                smoothStep(0.08, 0.28, frame.stftSyllabicMod) *
+                softSyllOrStem *
                 frame.quietFloorGate *
                 (1.0 - 0.85 * frame.musicPureScore) *
                 frame.riserVeto *
@@ -677,7 +688,7 @@ class VocalPlane : DspStage {
                 (1.0 - smoothStep(0.075, 0.145, phraseVocEnv))
             val softVocNeed = max(absSoftNeed, relSoftNeed) *
                 (1.0 - smoothStep(0.085, 0.155, phraseVocEnv)) *
-                (1.0 - 0.70 * smoothStep(13.0, 17.5, frame.inCrestDbLive))
+                (1.0 - 0.70 * smoothStep(13.0, 17.5, frame.phraseCrestDbLive))
             val softVocTgtDb = (l1.SOFT_VOC_LIFT_MAX_DB * softVocGate * softVocNeed)
                 .coerceIn(0.0, l1.SOFT_VOC_LIFT_MAX_DB)
             val softAlpha = when {
@@ -705,8 +716,16 @@ class VocalPlane : DspStage {
         val neuralMusicPure = if (frame.isNextOrCustom) frame.stemMusic * (1.0 - 0.85 * frame.stemVoice) else 0.0
         val effMusicScore = max(frame.musicPureScore, 0.75 * neuralMusicPure)
         val musicChestLinearity = if (frame.isNextOrCustom) (1.0 - 0.35 * effMusicScore * (1.0 - frame.vocGateSmooth)) else 1.0
+        val lowVoiceAnchor = if (frame.isNextOrCustom) {
+            smoothStep(0.28, 0.60, frame.stemVoice * (1.0 - 0.75 * effMusicScore)) *
+                smoothStep(0.45, 0.85, lastLoRatio) *
+                (1.0 - smoothStep(0.014, 0.030, midEnvSlow))
+        } else {
+            0.0
+        }
+        val effChestGate = max(frame.vocGateSmooth, 0.65 * lowVoiceAnchor)
         val chestVoicePortion = if (frame.isNextOrCustom) {
-            frame.voiceChestSpanDb * (0.26 + 0.74 * frame.vocGateSmooth) * musicChestLinearity
+            frame.voiceChestSpanDb * (0.26 + 0.74 * effChestGate) * musicChestLinearity
         } else {
             frame.voiceChestSpanDb
         }
@@ -750,12 +769,19 @@ class VocalPlane : DspStage {
         } else {
             0.0
         }
-        val rawCharPresDb = (frame.vBassDelta * l1.CHAR_PRES_SLOPE_DB * frame.vocGateSmooth + sfVoiceBoostDb + softVocPresDb + 1.05 * nextSpkSpeechCharGate)
-            .coerceIn(-1.8, 2.8)
+        val zwickerBoostDb = if (frame.isNextOrCustom) {
+            (2.20 * frame.vocGateSmooth * (0.65 + 0.35 * frame.zwickerExcessMask) *
+                (1.0 - 0.85 * frame.musicPureScore) * frame.quietFloorGate)
+        } else {
+            0.0
+        }
+        val rawCharPresDb = (frame.vBassDelta * l1.CHAR_PRES_SLOPE_DB * frame.vocGateSmooth + sfVoiceBoostDb + softVocPresDb + 1.05 * nextSpkSpeechCharGate + zwickerBoostDb)
+            .coerceIn(-1.8, if (frame.isNextOrCustom) 3.8 else 2.8)
         val charPresDb = if (frame.isNextOrCustom && rawCharPresDb > 0.0) {
             val baseUpperMidDb = (if (curV66ClarityDb.isNaN()) 0.0 else curV66ClarityDb).coerceAtLeast(0.0) +
                 (if (curPresenceDb.isNaN()) 0.0 else curPresenceDb).coerceAtLeast(0.0)
-            val remHeadroomDb = (6.2 - baseUpperMidDb).coerceAtLeast(0.0)
+            val maxSharedMidDb = 4.8 + 1.2 * smoothStep(0.60, 0.88, frame.zwickerExcessMask)
+            val remHeadroomDb = (maxSharedMidDb - baseUpperMidDb).coerceAtLeast(0.0)
             rawCharPresDb.coerceAtMost(remHeadroomDb)
         } else {
             rawCharPresDb

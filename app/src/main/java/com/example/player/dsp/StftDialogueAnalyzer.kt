@@ -399,6 +399,7 @@ class StftDialogueAnalyzer {
         outRefAlignedL = 0.0; outRefAlignedR = 0.0
         outStemAmb = 0.0; outStemBassNonVoc = 0.0
         barkDuckLowMid = 0.0; barkDuckMid = 0.0; barkDuckHiMid = 0.0
+        zwickerExcessMask = 0.0
     }
 
     var barkDuckLowMid: Double = 0.0
@@ -406,6 +407,8 @@ class StftDialogueAnalyzer {
     var barkDuckMid: Double = 0.0
         private set
     var barkDuckHiMid: Double = 0.0
+        private set
+    var zwickerExcessMask: Double = 0.0
         private set
 
     fun pushSample(
@@ -858,17 +861,27 @@ class StftDialogueAnalyzer {
             val vocAtk = if (speakerChangeScore > 0.35) 0.58 else 0.30
             stftVocGate += (if (vocTgt > stftVocGate) vocAtk else 0.055) * (vocTgt - stftVocGate)
 
-            // 8-band Bark (150 Hz–5 kHz) Dialogue Priority ducking curves with Zwicker adjacent-band spreading
+            // 8-band Bark (150 Hz–5 kHz) Dialogue Priority ducking curves with Zwicker asymmetric upward spread of masking
             val dlgEff = max(stftVocGate, prevVocGateSmooth)
             val maxUnmask = (l2.BARK_MAX_UNMASK_BASE * min(1.25, voiceSetting / 0.60)).coerceIn(0.0, l2.BARK_MAX_UNMASK_CAP)
             var barkSum = 0.0
+            var zwExcMax = 0.0
             val barkAtk = if (speakerChangeScore > 0.35) min(0.55, stftABarkUp * 2.2) else stftABarkUp
             for (b in 0 until 8) {
                 val ePrev = if (b > 0) eBarkC[b - 1] else 0.0
                 val eNext = if (b < 7) eBarkC[b + 1] else 0.0
                 val eSpreadC = 0.56 * eBarkC[b] + 0.22 * (ePrev + eNext)
+                val bgLo1 = if (b > 0) eBarkBg[b - 1] else 0.0
+                val bgLo2 = if (b > 1) eBarkBg[b - 2] else 0.0
+                val bgHi1 = if (b < 7) eBarkBg[b + 1] else 0.0
+                val eBgZwicker = eBarkBg[b] + 0.34 * bgLo1 + 0.11 * bgLo2 + 0.08 * bgHi1
                 val tD = if (dlgEff > 0.04 && eSpreadC * norm > 1e-9) {
-                    val mrB = eBarkBg[b] / (eSpreadC + 1e-18)
+                    val effBg = 0.72 * eBarkBg[b] + 0.28 * eBgZwicker
+                    val mrB = effBg / (eSpreadC + 1e-18)
+                    if (b in 2..6) {
+                        val excB = dlgEff * smoothStep(0.28, 1.65, eBgZwicker / (eSpreadC + 1e-18))
+                        if (excB > zwExcMax) zwExcMax = excB
+                    }
                     dlgEff * smoothStep(0.12, 1.35, mrB) * maxUnmask
                 } else {
                     0.0
@@ -876,6 +889,7 @@ class StftDialogueAnalyzer {
                 barkDuck[b] += (if (tD > barkDuck[b]) barkAtk else stftABarkDn) * (tD - barkDuck[b])
                 barkSum += barkDuck[b]
             }
+            zwickerExcessMask += (if (zwExcMax > zwickerExcessMask) barkAtk else stftABarkDn) * (zwExcMax - zwickerExcessMask)
             barkSideDuckAvg = (barkSum / 8.0).coerceIn(0.0, 1.0)
             barkDuckLowMid = max(barkDuck[0], barkDuck[1]).coerceIn(0.0, 1.0)
             barkDuckMid = max(max(barkDuck[2], barkDuck[3]), max(barkDuck[4], barkDuck[5])).coerceIn(0.0, 1.0)

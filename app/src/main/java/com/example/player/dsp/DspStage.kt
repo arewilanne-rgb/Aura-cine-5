@@ -385,6 +385,7 @@ class DspFrame {
     var barkDuckLowMid: Double = 0.0
     var barkDuckMid: Double = 0.0
     var barkDuckHiMid: Double = 0.0
+    var zwickerExcessMask: Double = 0.0
     var stftOrchComplex: Double = 0.0
     var quietFloorGate: Double = 1.0
     var stftOlaDelaySamples: Int = 0
@@ -498,6 +499,7 @@ class DspFrame {
     var outL: Float = 0f
     var outR: Float = 0f
     var inCrestDbLive: Double = 6.0
+    var phraseCrestDbLive: Double = 6.0
 }
 
 internal fun smoothStep(edge0: Double, edge1: Double, x: Double): Double {

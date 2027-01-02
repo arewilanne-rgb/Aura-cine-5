@@ -42,7 +42,13 @@ class Limiter : DspStage {
     private var s8uCoilTemp = 0.0
     private var s8uCoilHeatA = 0.0000035
     private var s8uCoilCoolA = 0.0000015
+    private val s8uSlideHp = StereoTptHighPass()
+    private var s8uSlideHpHz = 58.0
+    private var s8uSlideHpAtk = 0.0017
+    private var s8uSlideHpRel = 0.00015
+    private var s8uActiveLast = false
     val lastS8uCoilTemp: Double get() = s8uCoilTemp
+    val lastS8uSlideHpHz: Double get() = s8uSlideHpHz
 
     // Up to 9-band acoustic Room Auto-EQ (speakers-only, independent L/R curves + micro-delay + L/R gain trim)
     // Accepts legacy 5-band [140..4200 Hz] and 9-band [125..10500 Hz] profiles with zero allocation in process().
@@ -146,6 +152,8 @@ class Limiter : DspStage {
     private var kIntAlpha = 0.00001
     private var slowAlpha = 0.00003
     private var pkDecayAlpha = 0.000012
+    private var phraseSlowAlpha = 0.00007
+    private var phrasePkDecayAlpha = 0.000083
     private var maxAbStepDbPerCtrl = 0.004
 
     // Per-band LR4 gain-sharing smoothers
@@ -202,6 +210,10 @@ class Limiter : DspStage {
     // BS.1770 integrated energies & A/B gain state
     private val refKPowerByMode = DoubleArray(4) { 1e-6 }
     private val procKPowerByMode = DoubleArray(4) { 1e-6 }
+    private var dlgKPowerRef = 1e-6
+    private var dlgKPowerProc = 1e-6
+    private var dlgKAlpha = 0.000015
+    private var dlgActiveFrames = 0
     private var refInstPowerSmooth = 1e-6
     private var refPwrAlpha = 0.00007
     private var abQuietReliefSm = 0.0
@@ -215,6 +227,8 @@ class Limiter : DspStage {
     // Objective telemetry trackers (Input/Output Crest, true 4x polyphase True-Peak, L/R Correlation, Width)
     private var inPkFast = 0.0
     private var inPwrSlow = 1e-9
+    private var phrasePkFast = 0.0
+    private var phrasePwrSlow = 1e-9
     private var dirPwrSlow = 1e-9
     private var ambPwrSlow = 1e-12
     private var outPkFast = 0.0
@@ -323,9 +337,15 @@ class Limiter : DspStage {
         finLimRelSlow = 1.0 - exp(-1.0 / (sampleRateHz * l7.LIM_SLOW_REL_MS * 0.001))
         limHoldTransitionSamples = (sampleRateHz * l7.LIM_HOLD_TRANSITION_MS * 0.001).coerceAtLeast(16.0)
         kIntAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 2.2))
+        dlgKAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 1.4))
+        s8uSlideHpAtk = 1.0 - exp(-1.0 / (sampleRateHz * 0.012))
+        s8uSlideHpRel = 1.0 - exp(-1.0 / (sampleRateHz * 0.140))
+        s8uSlideHp.setCutoff(sampleRateHz, 58.0, 0.7071067811865476)
         refPwrAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.300))
         slowAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.700))
         pkDecayAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 1.800))
+        phraseSlowAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.350))
+        phrasePkDecayAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.450))
         val ctrlRateHz = sampleRateHz / 64.0
         maxAbStepDbPerCtrl = l6.MAX_SLEW_DB_PER_SEC / ctrlRateHz
         abQuietAtkCtrl = 1.0 - exp(-1.0 / (ctrlRateHz * l6.QUIET_RELIEF_ATK_SEC))
@@ -372,6 +392,7 @@ class Limiter : DspStage {
         surfaceEqWasActive = false
         s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
         s8uExc2.resetState(); s8uXDispEnv = 0.0; s8uCoilTemp = 0.0
+        s8uSlideHp.resetState(); s8uSlideHp.setCutoff(sampleRateHz, 58.0, 0.7071067811865476); s8uSlideHpHz = 58.0; s8uActiveLast = false
         roomDelayBufL.fill(0.0); roomDelayBufR.fill(0.0); roomDelayW = 0
         roomPhaseBufL.fill(0.0); roomPhaseBufR.fill(0.0); roomPhaseW = 0
         hrtfPinnaNotch.resetState()
@@ -405,10 +426,11 @@ class Limiter : DspStage {
         dqHead = 0; dqTail = 0; laSampleCounter = 0L
         refKPowerByMode.fill(1e-6)
         procKPowerByMode.fill(1e-6)
+        dlgKPowerRef = 1e-6; dlgKPowerProc = 1e-6; dlgActiveFrames = 0
         refInstPowerSmooth = 1e-6
         abQuietReliefSm = 0.0
         abGainDbSmooth = 0.0; abGainLin = 1.0
-        inPkFast = 0.0; inPwrSlow = 1e-9; dirPwrSlow = 1e-9; ambPwrSlow = 1e-12
+        inPkFast = 0.0; inPwrSlow = 1e-9; phrasePkFast = 0.0; phrasePwrSlow = 1e-9; dirPwrSlow = 1e-9; ambPwrSlow = 1e-12
         outPkFast = 0.0; outPwrSlow = 1e-9
         tpMax = 0.0; tpHistL.fill(0.0); tpHistR.fill(0.0); tpHistW = 0
         corrLR = 0.0; corrLL = 1e-12; corrRR = 1e-12; corrMid = 1e-12; corrSide = 0.0
@@ -639,6 +661,9 @@ class Limiter : DspStage {
         inPkFast = if (dryInAbs > inPkFast) dryInAbs else inPkFast + pkDecayAlpha * (dryInAbs - inPkFast)
         inPwrSlow += slowAlpha * (dryInPwr - inPwrSlow)
         frame.inCrestDbLive = 20.0 * log10((inPkFast / sqrt(inPwrSlow + 1e-12)).coerceIn(1.0, 24.0))
+        phrasePkFast = if (dryInAbs > phrasePkFast) dryInAbs else phrasePkFast + phrasePkDecayAlpha * (dryInAbs - phrasePkFast)
+        phrasePwrSlow += phraseSlowAlpha * (dryInPwr - phrasePwrSlow)
+        frame.phraseCrestDbLive = 20.0 * log10((phrasePkFast / sqrt(phrasePwrSlow + 1e-12)).coerceIn(1.0, 24.0))
     }
 
     override fun process(frame: DspFrame) {
@@ -750,47 +775,57 @@ class Limiter : DspStage {
 
         // Active DeviceProfile Speaker Acoustic Calibration (Tab S8 Ultra / Generic Tablet, bypassed on headphones & refs)
         if (frame.deviceEqMixSm > 1e-4) {
-            var sL = devHpf.processL(outL)
-            var sR = devHpf.processR(outR)
+            // SmartAmp excursion + 2nd-order X(s) (148 Hz, Q=0.85) + slow voice-coil thermal protector:
+            // On TAB_S8_ULTRA active, ONE sliding 2-pole ZDF/TPT HPF (58 -> 92 Hz, Q=0.7071) replaces static devHpf + s8uSubCut.
+            val s8uActive = frame.isNextOrCustom && !frame.isExternalEffective &&
+                frame.deviceProfile === DeviceProfileSpec.TAB_S8_ULTRA && frame.smartAmpVolDrive > 0.0
+            s8uActiveLast = s8uActive
+            var sL: Double
+            var sR: Double
+            if (s8uActive) {
+                s8uSubLpL += s8uSubLpA * (outL - s8uSubLpL)
+                s8uSubLpR += s8uSubLpA * (outR - s8uSubLpR)
+                val s8uSubA = max(abs(s8uSubLpL), abs(s8uSubLpR))
+                s8uSubEnv += (if (s8uSubA > s8uSubEnv) excAtk else excRel) * (s8uSubA - s8uSubEnv)
+                val xDisp = s8uExc2.process(0.5 * (outL + outR))
+                val xDispA = abs(xDisp)
+                s8uXDispEnv += (if (xDispA > s8uXDispEnv) excAtk else excRel) * (xDispA - s8uXDispEnv)
+                val coilPwr = max(s8uSubEnv * s8uSubEnv, 0.70 * s8uXDispEnv * s8uXDispEnv) *
+                    frame.smartAmpVolDrive * frame.smartAmpVolDrive
+                s8uCoilTemp += (if (coilPwr > s8uCoilTemp) s8uCoilHeatA else s8uCoilCoolA) * (coilPwr - s8uCoilTemp)
+                val subDrive = smoothStep(0.11, 0.28, s8uSubEnv)
+                val xDispAssist = 0.45 * smoothStep(0.22, 0.50, s8uXDispEnv) * smoothStep(0.04, 0.16, s8uSubEnv)
+                val coilAssist = 0.35 * smoothStep(0.045, 0.16, s8uCoilTemp) * smoothStep(0.04, 0.16, s8uSubEnv)
+                val slideAmt = min(1.0, (subDrive + xDispAssist + coilAssist) * frame.smartAmpVolDrive)
+                val tgtHpHz = 58.0 + 34.0 * slideAmt
+                s8uSlideHpHz += (if (tgtHpHz > s8uSlideHpHz) s8uSlideHpAtk else s8uSlideHpRel) * (tgtHpHz - s8uSlideHpHz)
+                s8uSlideHp.setCutoff(sampleRateHz, s8uSlideHpHz, 0.7071067811865476)
+                sL = s8uSlideHp.processL(outL)
+                sR = s8uSlideHp.processR(outR)
+            } else {
+                if (s8uSubEnv != 0.0 || s8uXDispEnv != 0.0 || s8uCoilTemp != 0.0 || s8uSubLpL != 0.0 || s8uSubLpR != 0.0 || s8uSlideHpHz != 58.0) {
+                    s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
+                    s8uExc2.resetState(); s8uXDispEnv = 0.0; s8uCoilTemp = 0.0
+                    s8uSlideHpHz = 58.0; s8uSlideHp.setCutoff(sampleRateHz, 58.0, 0.7071067811865476); s8uSlideHp.resetState()
+                }
+                sL = devHpf.processL(outL)
+                sR = devHpf.processR(outR)
+            }
             sL = devLowPunch.processL(sL)
             sR = devLowPunch.processR(sR)
             sL = devWarmMid.processL(sL)
             sR = devWarmMid.processR(sR)
             sL = devAirLift.processL(sL)
             sR = devAirLift.processR(sR)
-            // SmartAmp < 68 Hz dynamic excursion guard + 2nd-order X(s) (148 Hz, Q=0.85) + slow voice-coil thermal protector
-            val s8uActive = frame.isNextOrCustom && !frame.isExternalEffective &&
-                frame.deviceProfile === DeviceProfileSpec.TAB_S8_ULTRA && frame.smartAmpVolDrive > 0.0
-            if (s8uActive) {
-                s8uSubLpL += s8uSubLpA * (sL - s8uSubLpL)
-                s8uSubLpR += s8uSubLpA * (sR - s8uSubLpR)
-                val s8uSubA = max(abs(s8uSubLpL), abs(s8uSubLpR))
-                s8uSubEnv += (if (s8uSubA > s8uSubEnv) excAtk else excRel) * (s8uSubA - s8uSubEnv)
-                val xDisp = s8uExc2.process(0.5 * (sL + sR))
-                val xDispA = abs(xDisp)
-                s8uXDispEnv += (if (xDispA > s8uXDispEnv) excAtk else excRel) * (xDispA - s8uXDispEnv)
-                val coilPwr = max(s8uSubEnv * s8uSubEnv, 0.70 * s8uXDispEnv * s8uXDispEnv) *
-                    frame.smartAmpVolDrive * frame.smartAmpVolDrive
-                s8uCoilTemp += (if (coilPwr > s8uCoilTemp) s8uCoilHeatA else s8uCoilCoolA) * (coilPwr - s8uCoilTemp)
-                val xDispAssist = 0.16 * smoothStep(0.22, 0.50, s8uXDispEnv) * smoothStep(0.04, 0.16, s8uSubEnv)
-                val coilAssist = 0.12 * smoothStep(0.045, 0.16, s8uCoilTemp) * smoothStep(0.04, 0.16, s8uSubEnv)
-                val s8uSubCut = min(
-                    0.56,
-                    (0.34 * smoothStep(0.11, 0.28, s8uSubEnv) + xDispAssist + coilAssist) * frame.smartAmpVolDrive
-                )
-                if (s8uSubCut > 1e-4) {
-                    sL -= s8uSubCut * s8uSubLpL
-                    sR -= s8uSubCut * s8uSubLpR
-                }
-            } else if (s8uSubEnv != 0.0 || s8uXDispEnv != 0.0 || s8uCoilTemp != 0.0 || s8uSubLpL != 0.0 || s8uSubLpR != 0.0) {
-                s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
-                s8uExc2.resetState(); s8uXDispEnv = 0.0; s8uCoilTemp = 0.0
-            }
             outL += frame.deviceEqMixSm * (sL - outL)
             outR += frame.deviceEqMixSm * (sR - outR)
-        } else if (s8uSubEnv != 0.0 || s8uXDispEnv != 0.0 || s8uCoilTemp != 0.0 || s8uSubLpL != 0.0 || s8uSubLpR != 0.0) {
-            s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
-            s8uExc2.resetState(); s8uXDispEnv = 0.0; s8uCoilTemp = 0.0
+        } else {
+            s8uActiveLast = false
+            if (s8uSubEnv != 0.0 || s8uXDispEnv != 0.0 || s8uCoilTemp != 0.0 || s8uSubLpL != 0.0 || s8uSubLpR != 0.0 || s8uSlideHpHz != 58.0) {
+                s8uSubLpL = 0.0; s8uSubLpR = 0.0; s8uSubEnv = 0.0
+                s8uExc2.resetState(); s8uXDispEnv = 0.0; s8uCoilTemp = 0.0
+                s8uSlideHpHz = 58.0; s8uSlideHp.setCutoff(sampleRateHz, 58.0, 0.7071067811865476); s8uSlideHp.resetState()
+            }
         }
 
         // Up to 9-band Asymmetric L/R Room Auto-EQ + L/R trim + micro-delay + 64-tap Mixed-Phase FIR (speakers-only, 0-diff bypass on headphones or off)
@@ -918,7 +953,8 @@ class Limiter : DspStage {
                 excLpR += excLpA * (outR - excLpR)
                 val excAbs = max(abs(excLpL), abs(excLpR))
                 excEnv += (if (excAbs > excEnv) excAtk else excRel) * (excAbs - excEnv)
-                val excTrim = l7.EXC_GUARD_MAX_TRIM * smoothStep(l7.EXC_GUARD_LO, l7.EXC_GUARD_HI, excEnv)
+                val s8uExcScale = if (s8uActiveLast) (1.0 - smoothStep(60.0, 78.0, s8uSlideHpHz)) else 1.0
+                val excTrim = l7.EXC_GUARD_MAX_TRIM * smoothStep(l7.EXC_GUARD_LO, l7.EXC_GUARD_HI, excEnv) * s8uExcScale
                 if (excTrim > 1e-4) {
                     outL -= excTrim * excLpL
                     outR -= excTrim * excLpR
@@ -1123,6 +1159,17 @@ class Limiter : DspStage {
             refKPowerByMode[modeIdx] += kIntAlpha * (refInstPower - refKPowerByMode[modeIdx])
             procKPowerByMode[modeIdx] += kIntAlpha * (procInstPower - procKPowerByMode[modeIdx])
         }
+        // Dialogue-gated LKFS_dlg anchor (strictly prevents loud-scene pull-down from attenuating subsequent quiet dialogue)
+        if (frame.isNextOrCustom && frame.isBaselineLook &&
+            frame.vocGateSmooth >= 0.45 && frame.phraseCrestDbLive <= 15.0 &&
+            frame.musicPureScore < 0.35 && frame.quietFloorGate > 0.20 &&
+            refInstPower > 1.0e-5 && procInstPower > 1.0e-5
+        ) {
+            val dlgProcPwr = 0.5 * (kProcL * kProcL + kProcR * kProcR) / (1.0 + vManComp + l6.VOC_AUTO_PWR_COMP * frame.vocGateSmooth)
+            dlgKPowerRef += dlgKAlpha * (refInstPower - dlgKPowerRef)
+            dlgKPowerProc += dlgKAlpha * (dlgProcPwr - dlgKPowerProc)
+            dlgActiveFrames++
+        }
 
         if (frame.isNextOrCustom && frame.abMatchEnabled) {
             outL *= frame.abGainLinSm
@@ -1230,18 +1277,22 @@ class Limiter : DspStage {
                     abGainDbSmooth += diff.coerceIn(-maxAbStepDbPerCtrl, maxAbStepDbPerCtrl)
                 }
             }
-            // Relieve negative BS.1770 A/B pull-down on quiet active syllabic dialogue following louder scenes
-            val quietReliefTgt = if (!frame.abMatchLocked && abGainDbSmooth < 0.0) {
+            // Relieve negative BS.1770 A/B pull-down & negative macro pull-down on quiet active dialogue following louder scenes
+            val quietReliefTgt = if (!frame.abMatchLocked && (abGainDbSmooth < 0.0 || frame.sfMacroGainDb < 0.0)) {
                 val refInstDb = 10.0 * log10(refInstPowerSmooth + 1e-12)
                 val refIntDb = 10.0 * log10(refKPowerByMode[modeIdx] + 1e-12)
                 val relQuiet = smoothStep(3.0, 10.0, refIntDb - refInstDb)
                 val absQuiet = 1.0 - smoothStep(-32.0, -25.5, refInstDb)
+                val dlgModOrStem = max(
+                    smoothStep(0.04, 0.14, frame.stftSyllabicMod),
+                    0.72 * smoothStep(0.32, 0.65, frame.stemVoice * (1.0 - 0.75 * frame.musicPureScore)),
+                )
                 val dlgQuietCue = max(relQuiet, absQuiet) *
                     frame.quietFloorGate *
                     smoothStep(0.20, 0.55, frame.vocGateSmooth) *
-                    smoothStep(0.04, 0.14, frame.stftSyllabicMod) *
+                    dlgModOrStem *
                     (1.0 - 0.85 * frame.musicPureScore) *
-                    (1.0 - 0.70 * smoothStep(13.0, 17.5, frame.inCrestDbLive))
+                    (1.0 - 0.70 * smoothStep(13.0, 17.5, frame.phraseCrestDbLive))
                 val crescCrestGuard = (1.0 - 0.52 * smoothStep(13.5, 18.5, frame.inCrestDbLive)) *
                     (1.0 - 0.55 * smoothStep(-5.5, -0.5, refInstDb)) * (if (frame.isBaselineLook) 1.0 else 0.35)
                 val crescImpCue = max(
@@ -1254,9 +1305,24 @@ class Limiter : DspStage {
             }
             val relAlpha = if (quietReliefTgt > abQuietReliefSm) abQuietAtkCtrl else abQuietRelCtrl
             abQuietReliefSm += relAlpha * (quietReliefTgt - abQuietReliefSm)
-            val effAbDb = if (abGainDbSmooth < 0.0) abGainDbSmooth * (1.0 - abQuietReliefSm) else abGainDbSmooth
-            val macroDb = if (!frame.abMatchLocked) frame.sfMacroGainDb else 0.0
-            abGainLin = 10.0.pow((effAbDb + macroDb) / 20.0)
+            val baseEffAbDb = if (dlgActiveFrames > 256 && abGainDbSmooth < 0.0 &&
+                frame.vocGateSmooth >= 0.35 && frame.musicPureScore < 0.35
+            ) {
+                val dlgTargetDb = (10.0 * log10((dlgKPowerRef + 1e-12) / (dlgKPowerProc + 1e-12))).coerceIn(-1.5, 0.0)
+                val anchoredAbDb = max(abGainDbSmooth, dlgTargetDb)
+                abGainDbSmooth + smoothStep(0.35, 0.70, frame.vocGateSmooth) * (anchoredAbDb - abGainDbSmooth)
+            } else {
+                abGainDbSmooth
+            }
+            val effAbDb = if (baseEffAbDb < 0.0) baseEffAbDb * (1.0 - abQuietReliefSm) else baseEffAbDb
+            val effMacroDb = if (!frame.abMatchLocked && frame.sfMacroGainDb < 0.0) {
+                frame.sfMacroGainDb * (1.0 - 0.80 * abQuietReliefSm)
+            } else if (!frame.abMatchLocked) {
+                frame.sfMacroGainDb
+            } else {
+                0.0
+            }
+            abGainLin = 10.0.pow((effAbDb + effMacroDb) / 20.0)
         } else {
             if (!frame.abMatchLocked) {
                 val diff = -abGainDbSmooth

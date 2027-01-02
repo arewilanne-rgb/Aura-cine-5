@@ -576,3 +576,57 @@ class HilbertSubPhaseSplitter {
     }
 }
 
+/**
+ * Zero-delay-feedback (TPT/SVF) stereo 2-pole high-pass filter.
+ * Unconditionally stable and zipper-free when sliding cutoff dynamically under speaker excursion.
+ */
+internal class StereoTptHighPass {
+    private var k = 1.4142135623730951
+    private var a1 = 0.0
+    private var a2 = 0.0
+    private var a3 = 0.0
+    private var ic1L = 0.0
+    private var ic2L = 0.0
+    private var ic1R = 0.0
+    private var ic2R = 0.0
+    private var lastFc = -1.0
+    private var lastFs = -1.0
+
+    fun setCutoff(fs: Double, fcHz: Double, q: Double = 0.7071067811865476) {
+        val safeFc = fcHz.coerceIn(20.0, fs * 0.42)
+        if (safeFc == lastFc && fs == lastFs) return
+        lastFc = safeFc
+        lastFs = fs
+        val g = kotlin.math.tan(PI * safeFc / fs)
+        k = 1.0 / q
+        a1 = 1.0 / (1.0 + g * (g + k))
+        a2 = g * a1
+        a3 = g * a2
+    }
+
+    fun resetState() {
+        ic1L = 0.0
+        ic2L = 0.0
+        ic1R = 0.0
+        ic2R = 0.0
+    }
+
+    fun processL(x: Double): Double {
+        val v3 = x - ic2L
+        val v1 = a1 * ic1L + a2 * v3
+        val v2 = ic2L + a2 * ic1L + a3 * v3
+        ic1L = 2.0 * v1 - ic1L
+        ic2L = 2.0 * v2 - ic2L
+        return x - k * v1 - v2
+    }
+
+    fun processR(x: Double): Double {
+        val v3 = x - ic2R
+        val v1 = a1 * ic1R + a2 * v3
+        val v2 = ic2R + a2 * ic1R + a3 * v3
+        ic1R = 2.0 * v1 - ic1R
+        ic2R = 2.0 * v2 - ic2R
+        return x - k * v1 - v2
+    }
+}
+

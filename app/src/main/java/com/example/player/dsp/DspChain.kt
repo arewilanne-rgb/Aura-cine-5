@@ -109,6 +109,7 @@ class DspChain {
         frame.hRelSm = 0.0
         frame.quietFloorGate = 1.0
         frame.stftOlaDelaySamples = 0
+        frame.zwickerExcessMask = 0.0
         frame.stftOrchComplex = 0.0
         frame.stftCohObj = 0.0
         frame.stageBloom = 0.0
@@ -266,6 +267,7 @@ class DspChain {
             f.barkDuckLowMid = stft.barkDuckLowMid
             f.barkDuckMid = stft.barkDuckMid
             f.barkDuckHiMid = stft.barkDuckHiMid
+            f.zwickerExcessMask = stft.zwickerExcessMask
             f.stftOrchComplex = stft.orchSpectralComplex
             val ns = stft.neuralSeparator
             f.stemVoice = ns.stemVoice
@@ -315,6 +317,7 @@ class DspChain {
             f.barkDuckLowMid = 0.0
             f.barkDuckMid = 0.0
             f.barkDuckHiMid = 0.0
+            f.zwickerExcessMask = 0.0
             f.stftOrchComplex = 0.0
             f.stemVoice = 0.0
             f.stemSfx = 0.0
