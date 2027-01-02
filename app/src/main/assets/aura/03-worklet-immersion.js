@@ -90,7 +90,9 @@ this.distS=.55;this.tDist=.55;this.tSpkHalf=0;this.poseX=0;this.tPoseX=0;this.xt
 this.impactAttackMs=6.0;this.impactBodyMs=75.0;this.userCustomImpactAtk=false;this.userCustomImpactBody=false;this.effImpactAtkMs=6.0;this.effImpactBodyMs=75.0;this.strictRef=false;this.strictRefMix=0;
 this.scIntime=0;this.scDlg=1;this.scMusic=0;this.scAction=0;this.scName="dialogue";
 this.dolbyAssist=0;this.hudOpen=false;this.elevScore=0;this.calmBed=0;
-this.climaxBonusSm=0;this.aClimaxAtk=pS(.080);this.aClimaxRel=pS(.450);
+// Compact scalar coefficient bank (64 strictly private Float64 constants; keeps V8 Fast Properties < 980 / 1020)
+this._f=new Float64Array(64);
+this.climaxBonusSm=0;this._f[29]=pS(.080);this._f[30]=pS(.450);
 this.ambDriftPhase=0;this.ambDriftInc=2*Math.PI*T.spatial.ambDriftHz/fs;this.ambDriftC=1;this.ambDriftS=0;this.ambDriftStepC=Math.cos(this.ambDriftInc);this.ambDriftStepS=Math.sin(this.ambDriftInc);
 // Calibration acoustique dédiée 4 haut-parleurs Galaxy Tab S8 Ultra (actif uniquement en Aura Next / Sur-Mesure sur HP intégrés)
 this.s8uCalEnabled=true;this.isLandscape=true;this.s8uMix=0;
@@ -116,7 +118,7 @@ this.abLastDelta=0;this.abQuietRelief=0;this.softVocLiftDb=0;this.abLufsMacro=-4
 // Métriques objectives temps réel (Facteur de crête entrée/sortie, True-Peak 4x, LUFS, Corrélation, Largeur stéréo, Gain-Sharing)
 this.inPkFast=0;this.inPwrSlow=1e-9;this.inCrestLin=1.6;this.inCrestDb=4.1;
 this.outPkFast=0;this.outPwrSlow=1e-9;this.outCrestLin=1.6;this.outCrestDb=4.1;
-this.aPkAtk=pS(.0004);this.aPkRel=pS(.520);this.aPwrSlow=pS(.160);
+this._f[63]=pS(.0004);this.aPkRel=pS(.520);this.aPwrSlow=pS(.160);
 this.tpMax=0;this.tpPrev1L=0;this.tpPrev2L=0;this.tpPrev1R=0;this.tpPrev2R=0;this.truePeakDb=-96;
 this.corrSumLR=0;this.corrSumLL=1e-12;this.corrSumRR=1e-12;this.corrSumMid=1e-12;this.corrSumSide=0;
 this.correlation=1;this.stereoWidth=0;this.lufsIn=-24;this.lufsOut=-24;
@@ -139,7 +141,7 @@ this.s8uC=new Float64Array(50);this.s8uSL=new Float64Array(40);this.s8uSR=new Fl
 const wHp=2*Math.PI*Math.min(58,fs*.44)/fs,cHp=Math.cos(wHp),aHp=Math.sin(wHp)/(2*.7071067811865476),a0Hp=1+aHp;
 this.s8uC[0]=(1+cHp)/(2*a0Hp);this.s8uC[1]=-(1+cHp)/a0Hp;this.s8uC[2]=this.s8uC[0];this.s8uC[3]=-2*cHp/a0Hp;this.s8uC[4]=(1-aHp)/a0Hp;
 mkPk(1,eq.lowHz,eq.lowQ,eq.lowDb);mkPk(2,eq.midHz,eq.midQ,eq.midDb);mkPk(3,eq.sideCut1Hz,eq.sideCut1Q,eq.sideCut1Db);mkPk(4,eq.sideCut2Hz,eq.sideCut2Q,eq.sideCut2Db);mkPk(5,eq.airHz,eq.airQ,eq.airDb);
-mkPk(6,225,1.45,-0.45);mkPk(7,420,1.00,0.00);mkPk(8,4400,1.05,0.45);mkPk(9,7500,.85,1.05);}
+mkPk(6,225,1.45,-0.45);mkPk(7,420,1.00,0.00);mkPk(8,4400,1.05,0.45);mkPk(9,7500,.85,0.55);}
 // États groupés Tab S8 Ultra & respiration non-voisée (sous-objet monomorphe pour rester sous le seuil V8 Fast Properties <= 1020)
 const erLen=fs>96000?8192:fs>50000?4096:2048;
 const mkLr2=(fc,hp)=>{const w=2*Math.PI*Math.min(fc,fs*.44)/fs,cs=Math.cos(w),al=Math.sin(w),a0=1+al,a1=-2*cs/a0,a2=(1-al)/a0;if(hp){const k=-(1+cs)/(2*a0);return new Float64Array([k,-2*k,k,a1,a2]);}const k=(1-cs)/(2*a0);return new Float64Array([k,2*k,k,a1,a2]);};
@@ -172,8 +174,8 @@ this.setF(56,2,T.orchGrain.bpHz,T.orchGrain.bpQ,fs);this.setF(57,0,T.orchGrain.h
 this.setF(58,2,T.microAtt.bpHz,T.microAtt.bpQ,fs);this.setF(59,2,T.microAtt.bpHz,T.microAtt.bpQ,fs);
 this.setF(60,0,62,Q2,fs);this.setF(61,1,128,Q2,fs);this.setF(62,2,155,1.05,fs);
 this.setF(63,2,1800,0.65,fs);this.setF(64,2,300,1.05,fs);this.setF(65,2,300,1.05,fs);this.setF(66,2,3800,0.90,fs);this.setF(67,2,3800,0.90,fs);
-this.cinemaPunchEnv=0;this.cpSigEnv=0;this.aCpAtk=pS(T.cinemaPunch.atkSec);this.cpDec=Math.exp(-1/(.044*fs));this.aCpSigAtk=pS(.004);this.aCpSigRel=pS(.050);
-this.sfxLoFast=0;this.sfxLoSlow=0;this.aSfxLoFA=pS(.0015);this.aSfxLoFR=pS(.018);this.aSfxLoS=pS(.065);this._fmContour=0;
+this.cinemaPunchEnv=0;this.cpSigEnv=0;this._f[31]=pS(T.cinemaPunch.atkSec);this.cpDec=Math.exp(-1/(.044*fs));this._f[32]=pS(.004);this._f[33]=pS(.050);
+this.sfxLoFast=0;this.sfxLoSlow=0;this._f[34]=pS(.0015);this._f[35]=pS(.018);this._f[36]=pS(.065);this._fmContour=0;
 this.orchComplex=0;this.orchGrainEnv=0;this.orchSideEnv=0;this.sigFloorGateSm=0;this.lastRiserVeto=1;this.pureRiserVeto=1;this.sbMusicScore=0;
 this.barGuardSm=0;this.aBarGuardAtk=pS(.008);this.aBarGuardRel=pS(.420);
 this._sp={fdnSpecBlend:0,fdnDryVocKeep:1,fdnClimaxGuard:1,nsAmbDiffEff:0,nsMusHallEff:0,nsAmbVocSoftGate:1,nsAmbFdnMul:1,nsHallOpen:0,nsSfxErMul:1,haloLvBoost:1,nsVocErMul:1,vocHaloGate:.35,midEarlyGate:.35,barGuardTgt:0,vocErMod:1,sdHotEase:1,sdMusEase:1,sdDlgG:1,sfxCrackEff:0,sfxCrackBoost:1,xtcOpenDlgW:1,hiProjBase:.68,oNotDlg:1,oMix:0,nsMusGrainMul:1,vbVocOff:1,vbHotEase:1,singProt:1,musCalmProt:1,dlgSustB:0,musBassKeep:1,mAttHotKeep:1,mAttVocKeep:1};
@@ -190,13 +192,13 @@ this.deessEnvL=0;this.deessEnvR=0;this.deessDuckL=0;this.deessDuckR=0;this.aDees
 this.aFatFA=pS(.025);this.aFatFR=pS(.140);this.aFatSA=pS(1.600);this.aFatSR=pS(.800);
 this.biteEnv=0;this.biteMidEnv=0;this.biteMidEnvL=0;this.biteMidEnvR=0;this.biteCutSm=0;this.aBiteAtk=pS(.035);this.aBiteRel=pS(.160);
 this.deboxEnv=0;this.deboxBodyEnv=0;this.deboxCutSm=0;this.aDeboxAtk=pS(.045);this.aDeboxRel=pS(.240);
-this.fatDose=0;this.aDoseUp=pS(30.0);this.aDoseDn=pS(18.0);this.doseLpL=0;this.doseLpR=0;this.doseLpA=pHz(3000);
+this.fatDose=0;this._f[37]=pS(30.0);this._f[38]=pS(18.0);this.doseLpL=0;this.doseLpR=0;this.doseLpA=pHz(3000);
 this.erAirLpL=0;this.erAirLpR=0;this.erAirLpA=pHz(5200);
 this.midEarlyLpL=0;this.midEarlyLpR=0;this.midEarlyLpA=pHz(3900);
 // Déphaseurs 90° exacts (v66/Actuel fixe + Hilbert large-bande 8e ordre 35-105 Hz @ 90°±1,5° pour Aura Next)
-this.apB1=mkAp(46);this.apB1X=0;this.apB1Y=0;
-this.apB2=mkAp(74);this.apB2X=0;this.apB2Y=0;
-this.apTV=mkAp(480);this.apTVX=0;this.apTVY=0;
+this._f[39]=mkAp(46);this.apB1X=0;this.apB1Y=0;
+this._f[40]=mkAp(74);this.apB2X=0;this.apB2Y=0;
+this._f[41]=mkAp(480);this.apTVX=0;this.apTVY=0;
 this.hC0=new Float64Array([mkAp(3.4),mkAp(34),mkAp(340),mkAp(3400)]);
 this.hC1=new Float64Array([mkAp(10.75),mkAp(107.5),mkAp(1075),mkAp(10750)]);
 this.hX0=new Float64Array(4);this.hY0=new Float64Array(4);this.hX1=new Float64Array(4);this.hY1=new Float64Array(4);
@@ -309,32 +311,32 @@ this.PMR=new Float64Array(H);this.bgR=new Float64Array(H);
 this.spC=new Float32Array(H);this.spCs=new Float32Array(H);this.dmC=new Float32Array(H);this.dmCs=new Float32Array(H);this.spR=new Float32Array(H);this.spRs=new Float32Array(H);
 this.cRe=new Float64Array(H);this.cIm=new Float64Array(H);this.rlRe=new Float64Array(H);this.rlIm=new Float64Array(H);this.rrRe=new Float64Array(H);this.rrIm=new Float64Array(H);this.aFr=new Float32Array(H);this.wOffPan=new Float32Array(H);
 this.eBarkC=new Float64Array(8);this.eBarkBg=new Float64Array(8);this.barkDuck=new Float64Array(8);
-this.aCoh=Math.exp(-hopS/.032);this.aFlM=Math.exp(-hopS/.018);this.flRise=Math.pow(10,2.5*hopS/10);
-this.aBgF=1-Math.exp(-hopS/.10);this.aBgM=1-Math.exp(-hopS/.26);this.aBgS=1-Math.exp(-hopS/.88);
-this.aSpRel=1-Math.exp(-hopS/.145);this.aBarkUp=1-Math.exp(-hopS/.026);this.aBarkDn=1-Math.exp(-hopS/.220);
+this.aCoh=Math.exp(-hopS/.032);this._f[28]=Math.exp(-hopS/.018);this.flRise=Math.pow(10,2.5*hopS/10);
+this._f[0]=1-Math.exp(-hopS/.10);this._f[1]=1-Math.exp(-hopS/.26);this._f[2]=1-Math.exp(-hopS/.88);
+this._f[3]=1-Math.exp(-hopS/.145);this.aBarkUp=1-Math.exp(-hopS/.026);this.aBarkDn=1-Math.exp(-hopS/.220);
 this.eNorm=4/(N*N);
 // Enveloppes globales (187,5 Hz) + Modulation d'enveloppe anti-souffle (eDetF vs eDetS)
-this.aSwS=1-Math.exp(-hopS/.28);this.aSwL=1-Math.exp(-hopS/3.4);this.aEmoUp=1-Math.exp(-hopS/.078);this.aEmoDn=1-Math.exp(-hopS/1.35);
-this.aDlgUp=1-Math.exp(-hopS/.018);this.aDlgDn=1-Math.exp(-hopS/.32);this.aSingUp=1-Math.exp(-hopS/.12);this.aSingDn=1-Math.exp(-hopS/.45);
-this.aCrest=1-Math.exp(-hopS/4.0);this.aRefDk=Math.pow(10,-hopS/4);
-this.aDetF=1-Math.exp(-hopS/.025);this.aDetS=1-Math.exp(-hopS/.280);
+this._f[4]=1-Math.exp(-hopS/.28);this._f[5]=1-Math.exp(-hopS/3.4);this.aEmoUp=1-Math.exp(-hopS/.078);this._f[6]=1-Math.exp(-hopS/1.35);
+this._f[7]=1-Math.exp(-hopS/.018);this.aDlgDn=1-Math.exp(-hopS/.32);this._f[8]=1-Math.exp(-hopS/.12);this._f[9]=1-Math.exp(-hopS/.45);
+this._f[10]=1-Math.exp(-hopS/4.0);this._f[11]=Math.pow(10,-hopS/4);
+this._f[12]=1-Math.exp(-hopS/.025);this._f[13]=1-Math.exp(-hopS/.280);
 const sa=T.streamAdapt;
-this.aSfLufs=1-Math.exp(-hopS/sa.lufsTcSec);this.aSfFeat=1-Math.exp(-hopS/sa.featTcSec);this.aSfVoc=1-Math.exp(-hopS/sa.vocTcSec);
+this._f[14]=1-Math.exp(-hopS/sa.lufsTcSec);this.aSfFeat=1-Math.exp(-hopS/sa.featTcSec);this.aSfVoc=1-Math.exp(-hopS/sa.vocTcSec);
 this.aSfObs=1-Math.exp(-hopS/sa.obsTcSec);this.aSfAtk=1-Math.exp(-hopS/sa.outAtkSec);this.aSfRel=1-Math.exp(-hopS/sa.outRelSec);
-this.aSfRst=1-Math.exp(-hopS/sa.resetRelSec);this.sfResetHops=Math.max(4,Math.round(sa.resetRelSec/hopS));this.sfHopSec=hopS;this.aSfRngRel=1-Math.exp(-hopS/18.0);
-this.aSfNsVocAtk=1-Math.exp(-hopS/0.18);this.aSfNsVocRel=1-Math.exp(-hopS/1.40);
-this.aSfPkAtk=1-Math.exp(-(128/fs)/.035);this.aSfPkRel=1-Math.exp(-(128/fs)/12.0);
+this._f[15]=1-Math.exp(-hopS/sa.resetRelSec);this.sfResetHops=Math.max(4,Math.round(sa.resetRelSec/hopS));this.sfHopSec=hopS;this.aSfRngRel=1-Math.exp(-hopS/18.0);
+this._f[16]=1-Math.exp(-hopS/0.18);this._f[17]=1-Math.exp(-hopS/1.40);
+this._f[18]=1-Math.exp(-(128/fs)/.035);this._f[19]=1-Math.exp(-(128/fs)/12.0);
 this.aMusPureUp=1-Math.exp(-hopS/T.musicPure.riseTcSec);this.aMusPureDn=1-Math.exp(-hopS/T.musicPure.fallTcSec);
 this.musicPureScore=0;
-this.stageBloom=0;this.aStageBloomUp=1-Math.exp(-hopS/T.stageBloom.riseTcSec);this.aStageBloomDn=1-Math.exp(-hopS/T.stageBloom.fallTcSec);this.aStageBloomDlgDn=1-Math.exp(-hopS/T.stageBloom.dlgFallTcSec);
+this.stageBloom=0;this._f[20]=1-Math.exp(-hopS/T.stageBloom.riseTcSec);this._f[21]=1-Math.exp(-hopS/T.stageBloom.fallTcSec);this._f[22]=1-Math.exp(-hopS/T.stageBloom.dlgFallTcSec);
 this._initNeuralStem4(fs,N,H,hopS);
-this.arcCrescendo=0;this.aArcCresc=1-Math.exp(-hopS/2.5);
-this.aSyllOscDk=Math.exp(-hopS/.48);this.aSyllF=1-Math.exp(-hopS/.018);this.aSyllS=1-Math.exp(-hopS/.18);this.aSyllUp=1-Math.exp(-hopS/.045);this.aSyllDn=1-Math.exp(-hopS/.25);
+this.arcCrescendo=0;this._f[23]=1-Math.exp(-hopS/2.5);
+this.aSyllOscDk=Math.exp(-hopS/.48);this.aSyllF=1-Math.exp(-hopS/.018);this.aSyllS=1-Math.exp(-hopS/.18);this._f[24]=1-Math.exp(-hopS/.045);this._f[25]=1-Math.exp(-hopS/.25);
 this.eSwS=0;this.eSwL=0;this.prevSw=0;this.swellEdge=0;this.cSwell=0;this.cMedR=.05;this.eRef=6.3e-3;this.eDetF=0;this.eDetS=0;this.crestAvg=1.6;this.cUnsq=0;
 this.vEnvF=0;this.vEnvS=0;this.tEnvF=0;this.tEnvS=0;this.syllRise=0;this.syllFall=0;this.syllMod=0;this.fEnvF=0;this.fEnvS=0;this.fSyllRise=0;this.fSyllFall=0;this.singScore=0;this.emoBloom=0;this.emoCtx=0;this.cDiffUp=0;this.panAbs=0;this.centerLock=1;
 this.dlgFast=0;this.dlgConf=0;this.dlgHold=0;this.dlgHoldMax=Math.round(.44/hopS);this.cHarshCut=0;this.cSibCut=0;this.cChasCut=0;this.detGain=0;this.vfDom=0;this.totDb=-60;
 this._s8u.aBrAtk=1-Math.exp(-hopS/.032);this._s8u.aBrRel=1-Math.exp(-hopS/.010);
-this.nightGain=1;this.aNightA=1-Math.exp(-hopS/.012);this.aNightR=1-Math.exp(-hopS/.28);
+this.nightGain=1;this._f[26]=1-Math.exp(-hopS/.012);this._f[27]=1-Math.exp(-hopS/.28);
 // Gains temporels lissés
 this.gVelvet=0;this.gRear=0;this.gDome=0;this.gXtc=0;this.gTriode=0;this.gHarmBass=0;this.gBassBody=0;this.gBassPunch=0;this.gVocLowChest=0;this.gHpSub=0;this.gXfeed=0;this.velPole=pHz(4800);
 this.tVelvet=0;this.tRear=0;this.tDome=0;this.tXtc=0;this.tTriode=0;this.tHarmBass=0;this.tBassBody=0;this.tBassPunch=0;this.tVocLowChest=0;this.tHpSub=0;this.tXfeed=0;this.tVelPole=pHz(4800);
@@ -387,7 +389,7 @@ this.vocHaloHp=0;this.vocHaloLpL=0;this.vocHaloLpR=0;this.vocHaloHpA=pHz(280);th
 const fdnPreLen=fs>96000?4096:fs>50000?4096:2048;
 this.fdnPreBuf=new Float32Array(fdnPreLen);this.fdnPreMask=fdnPreLen-1;this.fdnPreW=0;
 this.fdnPreTap=Math.max(64,Math.min(fdnPreLen-8,Math.round(.022*fs)));
-this.fdnAirLp=0;this.fdnAirLpA=pHz(6000);this.fdnAirLpMinA=pHz(3300);this.fdnAirLpMaxA=pHz(6400);
+this.fdnAirLp=0;this._f[53]=pHz(6000);this.fdnAirLpMinA=pHz(3300);this._f[54]=pHz(6400);
 const fdnLen=fs>96000?8192:fs>50000?4096:4096;
 this.fdnMask=fdnLen-1;this.fdnW=0;
 this.fdnBuf0=new Float32Array(fdnLen);this.fdnBuf1=new Float32Array(fdnLen);
@@ -395,14 +397,14 @@ this.fdnBuf2=new Float32Array(fdnLen);this.fdnBuf3=new Float32Array(fdnLen);
 this.fdnBuf4=new Float32Array(fdnLen);this.fdnBuf5=new Float32Array(fdnLen);
 this.fdnBuf6=new Float32Array(fdnLen);this.fdnBuf7=new Float32Array(fdnLen);
 const fScale=fs/48000;
-this.fdnD0=Math.max(32,Math.min(fdnLen-8,Math.round(547*fScale)));
-this.fdnD1=Math.max(32,Math.min(fdnLen-8,Math.round(739*fScale)));
-this.fdnD2=Math.max(32,Math.min(fdnLen-8,Math.round(953*fScale)));
-this.fdnD3=Math.max(32,Math.min(fdnLen-8,Math.round(1187*fScale)));
-this.fdnD4=Math.max(32,Math.min(fdnLen-8,Math.round(1451*fScale)));
-this.fdnD5=Math.max(32,Math.min(fdnLen-8,Math.round(1747*fScale)));
-this.fdnD6=Math.max(32,Math.min(fdnLen-8,Math.round(2063*fScale)));
-this.fdnD7=Math.max(32,Math.min(fdnLen-8,Math.round(2381*fScale)));
+this._f[42]=Math.max(32,Math.min(fdnLen-8,Math.round(547*fScale)));
+this._f[43]=Math.max(32,Math.min(fdnLen-8,Math.round(739*fScale)));
+this._f[44]=Math.max(32,Math.min(fdnLen-8,Math.round(953*fScale)));
+this._f[45]=Math.max(32,Math.min(fdnLen-8,Math.round(1187*fScale)));
+this._f[46]=Math.max(32,Math.min(fdnLen-8,Math.round(1451*fScale)));
+this._f[47]=Math.max(32,Math.min(fdnLen-8,Math.round(1747*fScale)));
+this._f[48]=Math.max(32,Math.min(fdnLen-8,Math.round(2063*fScale)));
+this._f[49]=Math.max(32,Math.min(fdnLen-8,Math.round(2381*fScale)));
 this.fdnLp0=0;this.fdnLp1=0;this.fdnLp2=0;this.fdnLp3=0;
 this.fdnLp4=0;this.fdnLp5=0;this.fdnLp6=0;this.fdnLp7=0;
 this.fdnDiffX1=0;this.fdnDiffY1=0;this.fdnModPhase=0;
@@ -412,7 +414,7 @@ this.fdnLpA=pHz(3400);
 // Micro-réflexions plafond Dôme Vertical 3D Aura Next (3,7–8,3 ms, filtrées > 2,8 kHz, zéro fuite grave/voix)
 this.tDome1=Math.max(1,Math.min(vnLen-8,Math.round(.0037*fs)));this.tDome2=Math.max(1,Math.min(vnLen-8,Math.round(.0049*fs)));
 this.tDome3=Math.max(1,Math.min(vnLen-8,Math.round(.0071*fs)));this.tDome4=Math.max(1,Math.min(vnLen-8,Math.round(.0083*fs)));
-this.domeLpL=0;this.domeLpR=0;this.domeHpA=pHz(3100);this.domeHpASpk=pHz(3800);this.domeHpANext=pHz(4200);
+this.domeLpL=0;this.domeLpR=0;this._f[50]=pHz(3100);this._f[51]=pHz(3800);this._f[52]=pHz(4200);
 this.domeElevLoL=0;this.domeElevLoR=0;this.domeElevTopL=0;this.domeElevTopR=0;this.domeElevLoA=pHz(6800);this.domeElevTopA=pHz(11000);
 this.vnAirL=0;this.vnAirR=0;this.rearLp=0;this.rearLpR=0;this.rearLpA=pHz(2950);this.rearLpASpk=pHz(2450);
 // Stereo-Dipole XTC Récursif (v66 fixe 195 µs + Aura Next Bi-Bande Holographique 200-950 Hz diffraction / 950-6000 Hz ombre de tête)
@@ -446,7 +448,7 @@ this.xfLpL=0;this.xfLpR=0;this.xfLpA=pHz(720);
 this.xfMidLpL=0;this.xfMidLpR=0;this.xfMidLpA=pHz(1850);
 // Basse Note-par-Note v66 + Enveloppe Vague Cinéma bWave Aura Next + Anti-Riser Grave bM + Pan Grave + Limiteurs Haute Marge
 this.bF=0;this.bM=0;this.bS=0;this.bAtt=0;this.bWave=0;this.bRiserRamp=0;
-this.bFA=pS(.0018);this.bFR=pS(.026);this.bMA=pS(.016);this.bMR=pS(.052);this.bSA=pS(.058);this.bSR=pS(.23);this.bDec=Math.exp(-1/(.052*fs));this.bWaveA=pS(.055);this.bWaveR=pS(.32);
+this._f[55]=pS(.0018);this._f[56]=pS(.026);this._f[57]=pS(.016);this._f[58]=pS(.052);this._f[59]=pS(.058);this._f[60]=pS(.23);this.bDec=Math.exp(-1/(.052*fs));this._f[61]=pS(.055);this._f[62]=pS(.32);
 this.loEL=1e-9;this.loER=1e-9;this.aLoPan=pS(.035);
 this.aSubP=pS(.2083);this.subPeakDk=Math.exp(-1/(15*fs));this.aSubLullAtk=pS(.060);this.aSubLullRel=pS(.004);
 this.subPreP=0;this.subLowP=0;this.subPeakHist=0;this.subLowPeakHist=0;this.subLullRed=0;
@@ -1157,7 +1159,7 @@ const bLo=this.barkLo,bHi=this.barkHi,bWLo=this.barkWLo,bWHi=this.barkWHi,wVoc=t
 const eBarkC=this.eBarkC,eBarkBg=this.eBarkBg;eBarkC.fill(0);eBarkBg.fill(0);
 const nsBinBand=this.nsBinBand,nsBandE=this.nsBandE,nsBandInPh=this.nsBandInPh,nsBandPan=this.nsBandPan,nsBandPeak=this.nsBandPeak,nsBandSumE=this.nsBandSumE,nsBandCnt=this.nsBandCnt;
 if(isNextOrCustHop){nsBandE.fill(0);nsBandInPh.fill(0);nsBandPan.fill(0);nsBandPeak.fill(0);nsBandSumE.fill(0);nsBandCnt.fill(0);}
-const aCoh=this.aCoh,bCoh=1-aCoh,aFlM=this.aFlM,bFlM=1-aFlM,flRise=this.flRise,aSpRel=this.aSpRel,bgF=this.aBgF,bgM=this.aBgM,bgS=this.aBgS;
+const aCoh=this.aCoh,bCoh=1-aCoh,aFlM=this._f[28],bFlM=1-aFlM,flRise=this.flRise,aSpRel=this._f[3],bgF=this._f[0],bgM=this._f[1],bgS=this._f[2];
 let eVocLo120=1e-20,eVocMid500=1e-20,eVocBodyC=1e-20,eVocPresC=1e-20,eUp=1e-20,eVocTot=1e-20,eTot=1e-20,eL=1e-20,eR=1e-20,eMidU=1e-20,eDiffU=1e-20,eSideU=1e-20,eElevA=1e-20,eVoc=1e-20,eVocFl=1e-20,eFormant=1e-20,eNoiseHi=1e-20,vocBinMax=0,vocBinSum=1e-20,vocBinCnt=0,eMidVocSal=1e-20,eDiffVocSal=1e-20,eHarsh=1e-20,eSib=1e-20,eChas=1e-20,eDet=1e-20,originalStage=0,tailDiffuse=0,speechPriorSum=0,speechPriorW=1e-12,eOrchBody=1e-20,eOrchUpper=1e-20,orchTop1=0,orchTop2=0,nsEMid=1e-20,nsEDiff=1e-20,nsSubE=1e-20,nsHiE=1e-20,nsTonalPeak=0,nsTonalSum=1e-20,nsTonalCnt=0,eResL=1e-20,eResR=1e-20,eR0L=1e-20,eR0R=1e-20,eR1L=1e-20,eR1R=1e-20,eR2L=1e-20,eR2R=1e-20,eCohObj=1e-20,eDiffObj=1e-20;
 const kLo=this.kLo,kHi=this.kHi,binHz=this.fs/N,f0Now=this.ptF0Hz,hasF0=f0Now>=68&&f0Now<=450,spkChg=this.speakerChange;
 const s8P1=this._s8u,useCovPae=isNextOrCustHop&&!this.heritage&&this.spkMix>.5&&s8P1.psi!==null,s8Psi=s8P1.psi;
@@ -1301,7 +1303,7 @@ const h=this._h,eBarkC=this.eBarkC,eBarkBg=this.eBarkBg;
 const eVocBodyC=h[2],eVocPresC=h[3],eUp=h[4],eVocTot=h[5],eTot=h[6],eL=h[7],eR=h[8],eMidU=h[9],eDiffU=h[10],eSideU=h[11],eVoc=h[13],eVocFl=h[14],eFormant=h[15],eNoiseHi=h[16],vocBinMax=h[17],vocBinSum=h[18],vocBinCnt=h[19],eMidVocSal=h[20],eDiffVocSal=h[21],eHarsh=h[22],eSib=h[23],eChas=h[24],speechPriorSum=h[28],speechPriorW=h[29],eOrchBody=h[30],eOrchUpper=h[31],orchTop1=h[32],orchTop2=h[33],nsEMid=h[34],nsEDiff=h[35],nsSubE=h[36],nsHiE=h[37],nsTonalPeak=h[38],nsTonalSum=h[39],nsTonalCnt=h[40],spkChg=h[41];
 // === DÉCISIONS GLOBALES & BARK (187,5 Hz) ===
 const norm=this.eNorm,eTotN=eTot*norm,eUpN=eUp*norm,rmsTot=Math.sqrt(eTotN),rmsVoc=Math.sqrt(eVoc*norm),rmsVocTot=Math.sqrt(eVocTot*norm),rmsFormant=Math.sqrt(eFormant*norm);
-if(this.eSwL<=1e-12&&eUpN>1e-9){this.eSwS=eUpN;this.eSwL=eUpN;}else{this.eSwS+=this.aSwS*(eUpN-this.eSwS);this.eSwL+=this.aSwL*(eUpN-this.eSwL);}
+if(this.eSwL<=1e-12&&eUpN>1e-9){this.eSwS=eUpN;this.eSwL=eUpN;}else{this.eSwS+=this._f[4]*(eUpN-this.eSwS);this.eSwL+=this._f[5]*(eUpN-this.eSwL);}
 if(this.cutHops>0){
 this.cutAfter+=eUpN;
 if(--this.cutHops===0){
@@ -1374,10 +1376,10 @@ this.fSyllFall=fDn>this.fSyllFall?this.fSyllFall+.35*(fDn-this.fSyllFall):this.f
 fSyllOsc=Math.sqrt(this.fSyllRise*this.fSyllFall)*this.ss(.68,.92,eMidVocSal/(eMidVocSal+.45*eDiffVocSal+1e-18));
 }
 const syllOscNext=(isNext||this.heritage)?Math.max(syllOsc,fSyllOsc):syllOsc;
-this.syllMod+=(sMod>this.syllMod?this.aSyllUp:this.aSyllDn)*(sMod-this.syllMod);
+this.syllMod+=(sMod>this.syllMod?this._f[24]:this._f[25])*(sMod-this.syllMod);
 const snrVoc=4.342944819*Math.log(eVoc/(eVocFl+1e-20));
 this.vfDom+=.05*(this.ss(10,25,snrVoc)-this.vfDom);
-if(swS>.012){const cr=Math.min(3,Math.max(.8,(rmsTot+.004)/(swS+.004)));this.crestAvg+=this.aCrest*(cr-this.crestAvg);}
+if(swS>.012){const cr=Math.min(3,Math.max(.8,(rmsTot+.004)/(swS+.004)));this.crestAvg+=this._f[10]*(cr-this.crestAvg);}
 this.cUnsq=Math.max(0,Math.min(1,(1.42-this.crestAvg)/.28))*(1-.85*wVoi)*immC;
 const vGate=this.ss(T.floor.vGateLo,T.floor.vGateHi,rmsVoc),vocBinPurity=eMidVocSal/(eMidVocSal+.45*eDiffVocSal+1e-18),mPurityRaw=Math.min(1,Math.max(eMidU/(eMidU+.40*eDiffU+1e-18),vocBinPurity*this.ss(1.8,7.0,snrVoc)*vGate));
 const stereoBreak=diffInst>.48&&mPurityRaw<.56&&!(vocBinPurity>.55&&snrVoc>2.2&&vGate>.15);
@@ -1399,7 +1401,7 @@ const singDiffBranch=this.cDiffUp>.24&&this.syllMod<.22?(1-this.ss(.10,.24,this.
 const centeredSpkCue=isNext?(this.centerLock*this.ss(.42,.58,vocBinPurity)*this.ss(.65,.88,mPurityRaw)*(1-this.ss(.18,.38,this.cDiffUp))):0;
 const syllSingEsc=isNext?Math.max(this.ss(.16,.32,syllOsc),centeredSpkCue*this.ss(.095,.20,syllOscNext)):0;
 const singTgt=Math.max(vGate*singDiffBranch,Math.min(1,vGate*1.4)*this.tuneSing*subTuneGuard*(1-.65*this.pConfT)*(isNext?(1-syllSingEsc):herSpeechSingGuard));
-this.singScore+=(singTgt>this.singScore?this.aSingUp:this.aSingDn)*(singTgt-this.singScore);
+this.singScore+=(singTgt>this.singScore?this._f[8]:this._f[9])*(singTgt-this.singScore);
 const sFoc=this.centerLock*mPurity*Math.max(this.ss(.035,.14,modBidirect)*this.ss(.22,.56,Math.max(mPurityRaw,.82*vocEvidence)),.92*vConfEff,this.ctrlVoiceG>.08?.94*this.ctrlVoiceG:0);
 const pitchHold=Math.max(this.pConf,syllOsc);
 const fRatioRaw=eFormant/(eVoc+1e-18);
@@ -1451,7 +1453,7 @@ if(cutNow){this.panAbs*=.42;this.dlgHold=0;}
 const pAttAny=Math.max(this.pAtt,this.pAttL,this.pAttR);
 const speechStillPresent=isNextOrCust&&this.dlgConf>.24&&Math.max(syllOsc,syllOscNext)>.055&&this.tuneSing<.22&&(1-this.singScore)>.48&&vGate>.19&&vocBinPurity>.32&&!cutNow&&!stereoBreak&&nsNonVocHold<.52;
 const sceneShift=dConfT<.10&&(cutNow||stereoBreak||nsNonVocHold>.72||diffInst>.34||this.tdA>.28||((!(speechStillPresent&&rmsLowB>.025))&&this.bAtt>.28)||(!speechStillPresent&&(pAttAny>.28||Math.abs(panS)>.24))||Math.abs(panS)>(isNextOrCust?.38:.24)||Math.abs(this.ctrlLat)>.14||eUpN>1.75*this.eSwS);
-const aDlgAtk=Math.min(.62,this.aDlgUp*(1+.85*spkChg));
+const aDlgAtk=Math.min(.62,this._f[7]*(1+.85*spkChg));
 const aDlgRel=sceneShift?.34:this.aDlgDn;
 this.dlgFast+=(dFastT>this.dlgFast?aDlgAtk:aDlgRel)*(dFastT-this.dlgFast);
 if(dConfT>.14){this.dlgHold=this.dlgHoldMax;this.dlgConf+=aDlgAtk*(Math.min(1,dConfT*1.18)-this.dlgConf);}
@@ -1468,7 +1470,7 @@ this.cSwell+=.25*(newSw-this.cSwell);const swPos=Math.max(0,this.cSwell)*sigFloo
 const lvlClimb=this.ss(P.lvlClimbLo,P.lvlClimbHi,swS)*this.ss(.12,.52,this.cDiffUp);
 // Arc narratif lent (~2,5 s, Aura Next / Sur-Mesure uniquement) + enveloppes d'impact adaptées par Look
 const arcTgt=isNext?sigFloorGate*this.ss(.05,.38,Math.max(swPos,lvlClimb*.85))*(1-.70*this.dlgConf):0;
-this.arcCrescendo+=this.aArcCresc*(arcTgt-this.arcCrescendo);
+this.arcCrescendo+=this._f[23]*(arcTgt-this.arcCrescendo);
 if(isNext){
 const wN=Math.max(0,1-(wFan+wAct+wEmo+wVoi+wCon));
 const defAtk=6.0*wN+6.5*wFan+5.0*wAct+8.0*wEmo+8.5*wVoi+7.0*wCon;
@@ -1486,12 +1488,12 @@ const emoUW=Math.min(1,1.35*wEmo+((isNext&&!this.heritage)?.68:.58)*wStd+.52*wFa
 const diffEmoTerm=isNext?(.40*this.cDiffUp*(1-this.dlgFast)*this.ss(.055,.15,swS)):(.40*this.cDiffUp*(1-this.dlgFast));
 const emoTrig=(this.cutSettle>0?.48:1)*sigFloorGate*Math.min(1,(swPos*(3.9+1.6*wEmo)+.92*this.swellEdge+(0.92+0.35*wEmo)*this.singScore+.98*lvlClimb+(.45+.30*wEmo)*musCue+.30*depthCue+diffEmoTerm)*(1-(.78-.24*wEmo)*this.dlgConf*(1-this.singScore)));
 const aEmoAtk=sceneShift?Math.max(this.aEmoUp,.24):this.aEmoUp;
-const aEmoRel=this.cutSettle>0?this.cutRelease:this.aEmoDn;
+const aEmoRel=this.cutSettle>0?this.cutRelease:this._f[6];
 this.emoBloom+=(emoTrig>this.emoBloom?aEmoAtk:aEmoRel)*(emoTrig-this.emoBloom);
 const emoU=this.emoBloom*emoUW,emoB=this.emoBloom*(1.45*wEmo+((isNext&&!this.heritage)?.36:.22)*wStd+.20*wFan);
 const eCtxT=sigFloorGate*Math.min(1,Math.max((1.34+.28*wEmo)*emoU,.92*this.singScore,1.60*swPos,.65*musCue))*(1-.75*wAct);
 this.emoCtx+=(sceneShift?.24:.12)*(eCtxT-this.emoCtx);
-if(wVoi>.01){let nT=1;if(swS>.18)nT=Math.max(.50,(.18+.32*(swS-.18))/swS);else if(swS>.004&&swS<.075)nT=1+this.ss(.004,.012,swS)*Math.min(.75,(.075/Math.max(swS,.025)-1)*.48);this.nightGain+=(nT<this.nightGain?this.aNightA:this.aNightR)*(nT-this.nightGain);}else this.nightGain+=.1*(1-this.nightGain);
+if(wVoi>.01){let nT=1;if(swS>.18)nT=Math.max(.50,(.18+.32*(swS-.18))/swS);else if(swS>.004&&swS<.075)nT=1+this.ss(.004,.012,swS)*Math.min(.75,(.075/Math.max(swS,.025)-1)*.48);this.nightGain+=(nT<this.nightGain?this._f[26]:this._f[27])*(nT-this.nightGain);}else this.nightGain+=.1*(1-this.nightGain);
 // === [LOOP 2] DÉMASQUAGE BARK (sélectif sur formants vocaux, renforcé en Aura Next même sous musique/décor dense) ===
 const modL=Math.max(0,Math.min(1,(.80-this.volS)/.45));
 const mixVocConf=isNext?(sigFloorGate*vGate*formantGateNext*impRejNext*this.centerLock*this.ss(.07,.24,Math.max(syllOscNext,.85*this.pConf*this.syllMod))*this.ss(2.4,9.5,snrVoc)*(.65+.35*priorConf)*(1-.85*this.singScore)*tuneRejNext):0;
@@ -1515,14 +1517,14 @@ const instVoc=Math.max(dFastT,sFoc*vGate*(1-.82*this.singScore)*(1-.80*Math.max(
 vocObsGate=Math.max(dlgNow,instVoc);
 if(this.sfResetRem>0){
 this.sfResetRem--;
-const ar=this.aSfRst;
+const ar=this._f[15];
 this.sfMacroGainDb+=ar*(0-this.sfMacroGainDb);this.sfVoiceLift+=ar*(0-this.sfVoiceLift);this.sfVoiceDark+=ar*(0-this.sfVoiceDark);
 this.sfHarshAssist+=ar*(0-this.sfHarshAssist);this.sfWidthBoost+=ar*(0-this.sfWidthBoost);this.sfDynLift+=ar*(0-this.sfDynLift);
 }else{
 if(totDb>sa.actFloorDb){
 const lufsSample=Math.max(-36,Math.min(-4,this.lufsIn));
 if(this.sfActiveSec<0.25){this.sfLufsSlow=lufsSample;this.sfLufsMin=lufsSample;this.sfLufsMax=lufsSample;this.sfCrestSlow=Math.max(4,Math.min(20,this.inCrestDb));}
-else{this.sfLufsSlow+=this.aSfLufs*(lufsSample-this.sfLufsSlow);this.sfLufsMin+=(lufsSample<this.sfLufsMin?this.aSfObs*0.35:this.aSfRngRel)*(lufsSample-this.sfLufsMin);this.sfLufsMax+=(lufsSample>this.sfLufsMax?this.aSfObs*0.35:this.aSfRngRel)*(lufsSample-this.sfLufsMax);}
+else{this.sfLufsSlow+=this._f[14]*(lufsSample-this.sfLufsSlow);this.sfLufsMin+=(lufsSample<this.sfLufsMin?this.aSfObs*0.35:this.aSfRngRel)*(lufsSample-this.sfLufsMin);this.sfLufsMax+=(lufsSample>this.sfLufsMax?this.aSfObs*0.35:this.aSfRngRel)*(lufsSample-this.sfLufsMax);}
 this.sfActiveSec+=this.sfHopSec;
 this.sfConf=Math.min(1,this.sfConf+this.aSfObs*(1-this.sfConf));
 if(totDb>-36){
@@ -1558,7 +1560,7 @@ const sfDynSpanDb=Math.max(0,this.sfLufsMax-this.sfLufsMin);
 const macroTimeW=this.ss(2.8,4.4,this.sfActiveSec);
 const macroDynScale=1-this.ss(3.2,5.2,sfDynSpanDb);
 const nsVocNow=this.stemVoice||0;
-this.sfNsVocSlow+=(nsVocNow>this.sfNsVocSlow?this.aSfNsVocAtk:this.aSfNsVocRel)*(nsVocNow-this.sfNsVocSlow);
+this.sfNsVocSlow+=(nsVocNow>this.sfNsVocSlow?this._f[16]:this._f[17])*(nsVocNow-this.sfNsVocSlow);
 const musCrescGuard=1-.85*this.ss(.20,.55,Math.max(this.musicPureScore,this.nsMusicPure))*(1-this.ss(.10,.26,Math.max(nsVocNow,this.sfNsVocSlow)));
 const cinemaCrestGuard=1-.75*this.ss(15.0,18.0,this.inCrestDb);
 const tMacro=cW*macroTimeW*macroDynScale*sa.macroMaxDb*(quietNeed*headroomGuard*musCrescGuard*cinemaCrestGuard-loudNeed);
@@ -1689,7 +1691,7 @@ this.tGeoR2=Math.max(1,Math.min(maxTap,Math.round(.0237*geoScale*(2-asym)*this.f
 }
 // === [LOOP 1] LOUPE À SOUPIRS PAR MODULATION D'ENVELOPPE (0 dB sur bruit continu, micro-articulation douce) ===
 const eBand=eDet*norm,rmsBand=Math.sqrt(eBand+1e-20);
-this.eDetF+=this.aDetF*(rmsBand-this.eDetF);this.eDetS+=this.aDetS*(rmsBand-this.eDetS);
+this.eDetF+=this._f[12]*(rmsBand-this.eDetF);this.eDetS+=this._f[13]*(rmsBand-this.eDetS);
 const envMod=Math.abs(this.eDetF-this.eDetS)/(this.eDetS+1e-6);
 const modGate=this.ss(P.modGateLo,P.modGateHi,envMod);
 // === CERVEAU DE SCÈNE AUTO-ADAPTATIF (~20 ms, 0 ms de latence audio : Intime / Dialogue / Musique / Action) ===
@@ -1774,7 +1776,7 @@ const s8b=this._s8u;
 s8b.breathSm+=(breathRaw>s8b.breathSm?s8b.aBrAtk:s8b.aBrRel)*(breathRaw-s8b.breathSm);
 breathInhale=s8b.breathSm;
 }else if(this._s8u.breathSm>1e-12){this._s8u.breathSm*=.9;}else{this._s8u.breathSm=0;}
-if(eBand>this.eRef)this.eRef+=.25*(eBand-this.eRef);else this.eRef=Math.max(6.3e-3,this.eRef*this.aRefDk);
+if(eBand>this.eRef)this.eRef+=.25*(eBand-this.eRef);else this.eRef=Math.max(6.3e-3,this.eRef*this._f[11]);
 const lvlDb=4.342944819*Math.log(eBand+1e-20),relDb=4.342944819*Math.log((eBand+1e-20)/this.eRef);
 const quietWindow=isV66?this.ss(4.8,14.5,-relDb):isNext?Math.max(this.ss(5.4,15.5,-relDb),.36*dlgAny*(1-this.ss(-32,-23,lvlDb))):Math.max(this.ss(4.2,13.5,-relDb),.75*(1-this.ss(-26,-16,lvlDb)));
 const detVocGateBase=isNext?Math.max(dlgAny,.22*this.centerLock*formantGateNext*this.ss(.55,.82,mPurityRaw)*intimate*this.ss(.05,.18,this.syllMod)*(1-.88*calmBed)):1;
@@ -1849,7 +1851,7 @@ this.vocRichSm+=(richTgt>this.vocRichSm?.28:.12)*(richTgt-this.vocRichSm);
 const vocSpeakGuard=(1-.95*this.singScore)*(1-.85*this.tuneSing)*this.ss(.035,.14,Math.max(syllOscNext,this.syllMod))*nsMusSingGuard;
 nvsLoCut=nvs*this.ss(-32,-24,totDb)*Math.min(1,this.vocRichSm)*(1-.52*bgMaskNeed)*vocSpeakGuard;
 const vocNatGate=nvs*actD*sigFloorGate*this.ss(-46,-34,totDb)*dlgAny*formantGateNext*this.centerLock*this.ss(.26,.60,mPurity)*vocSpeakGuard*(1-.55*scMus*(1-.60*spokenOverUnderscore))*(1-.92*this.cSibCut)*(1-.85*this.cHarshCut)*(1-.70*this.fatShieldSm)*(1-.90*breathInhale);
-nvsDetBoost=vocNatGate*(Math.exp(.11512925*1.24)-1);
+nvsDetBoost=vocNatGate*(Math.exp(.11512925*1.60)-1);
 nvsSibEase=.07*nvs*dlgAny*formantGateNext*vocSpeakGuard*(1-this.ss(.038,.085,rmsSib));
 }else{this.vocRichSm*=.9;}
 // Affinage naturel voix parlée HP (strictement isolé sur Next Héritage HP & Sur-Mesure HP; indépendant de voiceNaturalSpk; 0.00 dB sur v66/Actuel/Casque/non-voix)
@@ -2072,7 +2074,7 @@ const spAirW=sfVocAirAdd>1e-4?Math.max(spK,.72):spK;
 const specFatCap=isNextOrCust?(spk>.5?T.v5Comfort.maxCumCutSpk:T.v5Comfort.maxCumCutHp):1;
 let specHarshSib=actD*(this.cHarshCut*vProt*wHarsh[k]+sibDepth*this.cSibCut*wSib[k]);
 if(isNextOrCust&&specHarshSib>specFatCap)specHarshSib=specFatCap;
-let gc=macroBreath*(1-.24*nightPeakTame)*binHiss*cCalmTrim*(1-cFloorDuck+(gVocLift*(isNext?Math.max(spK,.42*dlgAny):spK)+gVocChar*Math.max(spK,.48*vocStrictGate))*wVoc[k]+gDetK*(1+.32*cVoiceVoc*wChest[k])+gVocSub*spChest*wVocSub[k]+gChest*spChest*wChest[k]+gLowMid*spChest*wLowMid[k]+gPres*((isNext||vCharDelta!==0)?Math.max(spK,.38*dlgAny):spK)*wPres[k]+(gInstPres*(1-Math.min(1,spK*dlgAny))+gVolPres)*(.78*wPres[k]+.60*wFrontNear[k])+frontNearBoost*Math.max(spK,.38*dlgAny)*wFrontNear[k]+gAirC*(this.heritage?Math.max(spK,.55*dlgAny):(isNext?Math.max(spK,(spk>.5?.55:.38)*dlgAny):spK))*wAir[k]+nvsDetBoost*spK*this.wVocDetail[k]+this._gVocNatWarm*Math.max(spK,.45*dlgAny)*this.wVocNatWarm[k]+(this._gVocNatAir+(isNext&&!this.heritage&&spk>.5?.92*gAirC*dlgAny*(1-.80*this.cSibCut)*(1-.75*this.cHarshCut):0))*Math.max(spK,.55*dlgAny)*this.wVocNatAir[k]-.12*this._custSubTrim*Math.max(spK,.45*dlgAny)*wVocSub[k]-(this.heritage?.04*dlgAny*(1-this._nsBgNeed)*(1-this.cHarshCut)*wHarsh[k]:(isNext&&spk>.5?.05*dlgAny*(1-vocSupP2)*(1-this.cHarshCut)*wHarsh[k]:0))-specHarshSib-actD*this.cChasCut*vProtChas*wChas[k]);
+let gc=macroBreath*(1-.24*nightPeakTame)*binHiss*cCalmTrim*(1-cFloorDuck+(gVocLift*(isNext?Math.max(spK,.42*dlgAny):spK)+gVocChar*Math.max(spK,.48*vocStrictGate))*wVoc[k]+gDetK*(1+.32*cVoiceVoc*wChest[k])+gVocSub*spChest*wVocSub[k]+gChest*spChest*wChest[k]+gLowMid*spChest*wLowMid[k]+gPres*((isNext||vCharDelta!==0)?Math.max(spK,.38*dlgAny):spK)*wPres[k]+(gInstPres*(1-Math.min(1,spK*dlgAny))+gVolPres)*(.78*wPres[k]+.60*wFrontNear[k])+frontNearBoost*Math.max(spK,.38*dlgAny)*wFrontNear[k]+gAirC*(this.heritage?Math.max(spK,.55*dlgAny):(isNext?Math.max(spK,(spk>.5?.55:.38)*dlgAny):spK))*wAir[k]+nvsDetBoost*spK*this.wVocDetail[k]+this._gVocNatWarm*Math.max(spK,.45*dlgAny)*this.wVocNatWarm[k]+(this._gVocNatAir+(isNext&&!this.heritage&&spk>.5?.32*gAirC*dlgAny*(1-.80*this.cSibCut)*(1-.75*this.cHarshCut):0))*Math.max(spK,.55*dlgAny)*this.wVocNatAir[k]-.12*this._custSubTrim*Math.max(spK,.45*dlgAny)*wVocSub[k]-(this.heritage?.04*dlgAny*(1-this._nsBgNeed)*(1-this.cHarshCut)*wHarsh[k]:(isNext&&spk>.5?.05*dlgAny*(1-vocSupP2)*(1-this.cHarshCut)*wHarsh[k]:0))-specHarshSib-actD*this.cChasCut*vProtChas*wChas[k]);
 if(sfVocPresAdd>1e-4||sfVoiceDark>1e-4){
 gc*=1+sfVocPresAdd*spPresW*wPres[k]+sfVocAirAdd*spAirW*this.wVocDetail[k]-.16*actD*sigFloorGate*sfVoiceDark*sfDarkGate*Math.max(spK,.75)*wLowMid[k];
 }
@@ -2236,7 +2238,7 @@ const sbRise=this.heritage?this.ss(.04,.34,Math.max(swPos,lvlClimb*.85,this.arcC
 const sbNotDlg=1-this.ss(this.heritage?.14:.18,this.heritage?.45:.52,dlgAny);
 const sbCrestG=1-this.ss(this.heritage?14.5:16.5,this.heritage?17.5:20.0,this.inCrestDb||8);
 const sbTgt=sigFloorGate*sbMus*sbRise*sbNotDlg*sbCrestG*climaxGuard*sideHeadroom*arcAbHeadroom;
-const aSb=sbTgt>this.stageBloom?this.aStageBloomUp:(dlgAny>.22?this.aStageBloomDlgDn:this.aStageBloomDn);
+const aSb=sbTgt>this.stageBloom?this._f[20]:(dlgAny>.22?this._f[22]:this._f[21]);
 this.stageBloom+=aSb*(sbTgt-this.stageBloom);
 const sbHotGuard=this.heritage?(1-.45*this.ss(-10,-3,totDb)):(1-.28*this.ss(-8,-2,totDb));
 const sbNs=T.neural4Stem.simultBlend;
@@ -2382,6 +2384,7 @@ this._gPre=gPre;this._gPercPre=gPercPre;this._gPercPreL=gPercPreL;this._gPercPre
 }
 // === [LOOP 4] STAGE B : Bus Grave (< 210 Hz), Hilbert 8e ordre, auto-dosage & garde excursion (0 allocation) ===
 _processSubBassBus(lowL0,lowR0,gTd,spkMix,hpMix,isNextP,spkNextP,wakeTrGuard,P,T,v5Web,auxBass){
+const _f=this._f;
 this.loEL+=this.aLoPan*(lowL0*lowL0-this.loEL);this.loER+=this.aLoPan*(lowR0*lowR0-this.loER);
 const rLoL=Math.sqrt(this.loEL+1e-12),rLoR=Math.sqrt(this.loER+1e-12),panLow=(rLoL-rLoR)/(rLoL+rLoR+1e-9);
 const lowM=.5*(lowL0+lowR0);
@@ -2413,7 +2416,7 @@ h3Deep=gTn*q0*(q0*q0-3*q1*q1)/(rTsq+1e-10);
 r1=rT;r2=rH;phaseLock=.22*gHn*p0;
 harmRaw=.82*h2Broad+.36*h3Deep+phaseLock;
 }else{
-const apB1=this.apB1,apB2=this.apB2;
+const apB1=_f[39],apB2=_f[40];
 let b1y=apB1*b1x+this.apB1X-apB1*this.apB1Y;if(b1y>-1e-24&&b1y<1e-24)b1y=0;this.apB1X=b1x;this.apB1Y=b1y;
 const r1sq=b1x*b1x+b1y*b1y;r1=Math.sqrt(r1sq+1e-10);const g1n=r1/(r1+.0015);
 const h1_2=g1n*(b1x*b1x-b1y*b1y)/r1,h1_3=g1n*b1x*(b1x*b1x-3*b1y*b1y)/(r1sq+1e-10);
@@ -2423,9 +2426,9 @@ const h2_2=g2n*(b2x*b2x-b2y*b2y)/r2,h2_3=g2n*b2x*(b2x*b2x-3*b2y*b2y)/(r2sq+1e-10
 phaseLock=0;harmRaw=.76*h1_2+.26*h1_3+.52*h2_2+(.18-.13*this.spkMix)*h2_3;
 }
 const aBass=r1+r2+.55*(bassBody<0?-bassBody:bassBody);
-this.bF+=(aBass>this.bF?this.bFA:this.bFR)*(aBass-this.bF);
-this.bM+=(aBass>this.bM?this.bMA:this.bMR)*(aBass-this.bM);
-this.bS+=(aBass>this.bS?this.bSA:this.bSR)*(aBass-this.bS);
+this.bF+=(aBass>this.bF?_f[55]:_f[56])*(aBass-this.bF);
+this.bM+=(aBass>this.bM?_f[57]:_f[58])*(aBass-this.bM);
+this.bS+=(aBass>this.bS?_f[59]:_f[60])*(aBass-this.bS);
 const bMidSlow=this.bM/(this.bS+.002),bFastMid=this.bF/(this.bM+.002);
 const bRamp=(bMidSlow>1.08&&bFastMid<1.22)?Math.min(1,(bMidSlow-1.08)/.28):0;
 if(bFastMid>1.32)this.bRiserRamp*=.35;
@@ -2435,7 +2438,7 @@ const spB=this._sp,singProt=spB.singProt;
 let sb=(this.bF/(Math.max(this.bS,.008)+.002)-1.10)/.42;sb=sb<0?0:sb>1?1:sb;sb*=bRiserVeto*wakeTrGuard*Math.min(1,Math.max(0,(this.bF-.005)/.01))*(1-P.bAttDlgDuck*this.dlgConf*singProt);
 this.bAtt=sb>this.bAtt?sb:this.bAtt*this.bDec;
 const bWaveT=Math.min(1,Math.max(0,(this.bS-.010)/.065))*Math.max(this.emoCtx,this.scMusic,this.bAtt,this.cSwell>0?this.cSwell*2:0)*(1-P.bWaveDlgDuck*this.dlgConf*singProt);
-this.bWave+=(bWaveT>this.bWave?this.bWaveA:this.bWaveR)*(bWaveT-this.bWave);
+this.bWave+=(bWaveT>this.bWave?_f[61]:_f[62])*(bWaveT-this.bWave);
 const bGate=isNextP?(1-P.bGateDlgDuck*this.dlgConf*singProt):(1-P.bGateDlgDuck*this.dlgConf),eC=this.emoCtx;
 const bImpact=Math.max(this.bAtt,.65*this.tdA);
 const eCBas=isNextP?eC*Math.max(this.scMusic,this.singScore,this.cSwell>0?Math.min(1,this.cSwell*2.5):0,.42):eC*Math.max(this.scMusic,this.singScore,.35);
@@ -2540,8 +2543,8 @@ if(isNextP||this.heritage){
 const cp=T.cinemaPunch;
 const cpBp=this.bq(54,bodySrc),absCp=cpBp<0?-cpBp:cpBp;
 const cpNight=this.nightS*this.ss(-14,-4,this.totDb||-40);
-this.sfxLoFast+=(absCp>this.sfxLoFast?this.aSfxLoFA:this.aSfxLoFR)*(absCp-this.sfxLoFast);
-this.sfxLoSlow+=this.aSfxLoS*(absCp-this.sfxLoSlow);
+this.sfxLoFast+=(absCp>this.sfxLoFast?_f[34]:_f[35])*(absCp-this.sfxLoFast);
+this.sfxLoSlow+=_f[36]*(absCp-this.sfxLoSlow);
 const sfxLoRatio=this.sfxLoFast/(Math.max(this.sfxLoSlow,.0025)+.0015);
 let sfxTrR=(sfxLoRatio-1.32)/1.45;
 sfxTrR=sfxTrR<0?0:sfxTrR>1?1:sfxTrR;
@@ -2552,9 +2555,9 @@ const sfxLoTrig=sfxTrR*this.ss(.0025,.014,this.sfxLoFast)*sfxNeGate*this.pureRis
 const acTrR=Math.max(0,Math.min(1,(sfxLoRatio-2.35)/1.45));
 const acLoImp=(isNextP&&!this.heritage)?(acTrR*this.ss(.0035,.018,this.sfxLoFast)*this.pureRiserVeto*(1-.55*cpDlgDuckEff)*(1-.55*cpNight)*wakeTrGuard*this.sigFloorGateSm):0;
 const cpTrig=Math.max(this.ss(.14,.45,this.tdA)*(1-cpDlgDuckEff)*(1-.65*cpNight)*wakeTrGuard*this.sigFloorGateSm,0.92*sfxLoTrig,0.90*acLoImp);
-this.cinemaPunchEnv=cpTrig>this.cinemaPunchEnv?(this.cinemaPunchEnv+this.aCpAtk*(cpTrig-this.cinemaPunchEnv)):(this.cinemaPunchEnv*this.cpDec);
+this.cinemaPunchEnv=cpTrig>this.cinemaPunchEnv?(this.cinemaPunchEnv+_f[31]*(cpTrig-this.cinemaPunchEnv)):(this.cinemaPunchEnv*this.cpDec);
 if(this.cinemaPunchEnv>1e-4){
-this.cpSigEnv+=(absCp>this.cpSigEnv?this.aCpSigAtk:this.aCpSigRel)*(absCp-this.cpSigEnv);
+this.cpSigEnv+=(absCp>this.cpSigEnv?_f[32]:_f[33])*(absCp-this.cpSigEnv);
 const uCp=Math.max(-2,Math.min(2,cpBp/(this.cpSigEnv+1e-4)));
 const cpH2=this.bq(55,(uCp*uCp-.5)*.5*this.cpSigEnv);
 const cpSubScale=Math.min(1.35,this.subS/.18)*this.calSubImpact*this.calImpactAttack*(1+T.streamAdapt.dynLiftMax*this.sfDynLift);
@@ -2683,8 +2686,8 @@ this._loL=loL*this.limLo;this._loR=loR*this.limLo;
 }
 // === [LOOP 5/7] STAGE C : Bus Voix & Scène (> 210 Hz), Velvet 68/32, Micro-FDN, XTC bi-bande & Gain Sharing (0 allocation) ===
 _processSpatialBus(auxS,auxW,hiL,hiR,loL,loR,gTd,gPerc,gPercL,gPercR,spkMix,hpMix,isNextP,isV66P,spkNextP,outTrim,fCeil,vnTapCount,vnTierScale,T,v5Web,auxAmb){
-const aPar=this.aPar,vnMask=this.vnMask,vnBuf=this.vnBuf,vnL=this.vnL,vnR=this.vnR,vnOrigL=this.vnOriginalL,vnOrigR=this.vnOriginalR,vnWgt=this.vnWgt,vnWgtR=this.vnWgtR,vnWgtV66=this.vnWgtV66;
-const fdnMask=this.fdnMask,fdnBuf0=this.fdnBuf0,fdnBuf1=this.fdnBuf1,fdnBuf2=this.fdnBuf2,fdnBuf3=this.fdnBuf3,fdnD0=this.fdnD0,fdnD1=this.fdnD1,fdnD2=this.fdnD2,fdnD3=this.fdnD3,fdnLpA=this.fdnLpA;
+const _f=this._f,aPar=this.aPar,vnMask=this.vnMask,vnBuf=this.vnBuf,vnL=this.vnL,vnR=this.vnR,vnOrigL=this.vnOriginalL,vnOrigR=this.vnOriginalR,vnWgt=this.vnWgt,vnWgtR=this.vnWgtR,vnWgtV66=this.vnWgtV66;
+const fdnMask=this.fdnMask,fdnBuf0=this.fdnBuf0,fdnBuf1=this.fdnBuf1,fdnBuf2=this.fdnBuf2,fdnBuf3=this.fdnBuf3,fdnD0=_f[42]|0,fdnD1=_f[43]|0,fdnD2=_f[44]|0,fdnD3=_f[45]|0,fdnLpA=this.fdnLpA;
 const xtcMask=this.xtcMask,xtcTap=this.xtcTap,xtcLpA=this.xtcLpA,xfMask=this.xfMask,xfTap=this.xfTap,xfLpA=this.xfLpA;
 const vnW=this.vnW;vnBuf[vnW]=auxS;
 const s8Sp=this._s8u,useDirEr=spkNextP&&!this.heritage;
@@ -2766,7 +2769,7 @@ const fdnTierTgt=this.cpuQualityTier>=1?1:0;
 this.tierFdnMix+=aPar*(fdnTierTgt-this.tierFdnMix);
 const effMusDepth=v5Web?Math.max(this.musDepth,this.musicPureScore*.90):this.musDepth;
 const fdnBuf4=this.fdnBuf4,fdnBuf5=this.fdnBuf5,fdnBuf6=this.fdnBuf6,fdnBuf7=this.fdnBuf7;
-const fdnD4=this.fdnD4,fdnD5=this.fdnD5,fdnD6=this.fdnD6,fdnD7=this.fdnD7;
+const fdnD4=_f[46]|0,fdnD5=_f[47]|0,fdnD6=_f[48]|0,fdnD7=_f[49]|0;
 const thS=this.thiranS;
 if(this.tierFdnMix>1e-4){
 // Plan 3 diffus (Next / Sur-Mesure / Next 11 Héritage) : pré-délai 22 ms + absorption air dynamique 3,3-6,4 kHz + FDN 8x8 Sylvester-Hadamard (1/sqrt(8)) modulée
@@ -2783,7 +2786,7 @@ this.fdnPreBuf[this.fdnPreW]=fdnFeed;
 const fdnPre=this.fdnPreBuf[(this.fdnPreW-this.fdnPreTap)&this.fdnPreMask];
 this.fdnPreW=(this.fdnPreW+1)&this.fdnPreMask;
 const fdnAirOpen=Math.max(0,Math.min(1,.45+.55*Math.max(this.arcCrescendo||0,effMusDepth)-.55*(this.dlgConf||0)*(1-effMusDepth)));
-const dynFdnAirA=isNextP?(this.fdnAirLpMinA+fdnAirOpen*(this.fdnAirLpMaxA-this.fdnAirLpMinA)):this.fdnAirLpA;
+const dynFdnAirA=isNextP?(this.fdnAirLpMinA+fdnAirOpen*(_f[54]-this.fdnAirLpMinA)):_f[53];
 this.fdnAirLp+=dynFdnAirA*(fdnPre-this.fdnAirLp);
 const fdnIn=this.fdnAirLp;
 const diffY=-.45*fdnIn+this.fdnDiffX1+.45*this.fdnDiffY1;this.fdnDiffX1=fdnIn;this.fdnDiffY1=diffY;
@@ -2927,7 +2930,7 @@ this.vocHaloW=(this.vocHaloW+1)&this.vocHaloMask;
 let domeSigL=0,domeSigR=0;
 if(this.gDome>1e-5){
 // Plan 4 : Dôme vertical > 4,2 kHz + all-pass asymétrique anti-métallique + signature Blauert d'élévation (6,8-11 kHz)
-const actDomeA=useOutOfBox?this.domeHpANext:(spkOutOfBox?this.domeHpASpk:this.domeHpA);
+const actDomeA=useOutOfBox?_f[52]:(spkOutOfBox?_f[51]:_f[50]);
 const dRawL=.68*vnBuf[(vnW-this.tDome1)&vnMask]-.32*vnBuf[(vnW-this.tDome3)&vnMask];
 const dRawR=.68*vnBuf[(vnW-this.tDome2)&vnMask]-.32*vnBuf[(vnW-this.tDome4)&vnMask];
 this.domeLpL+=actDomeA*(dRawL-this.domeLpL);this.domeLpR+=actDomeA*(dRawR-this.domeLpR);
@@ -3033,7 +3036,7 @@ this.xtcW=(this.xtcW+1)&xtcMask;
 this.xtcFirW=(this.xtcFirW+1)&this.xtcFirMask;
 let triode=0;
 if(this.gTriode>1e-5){
-const apTV=this.apTV;
+const apTV=_f[41];
 let tvY=apTV*auxW+this.apTVX-apTV*this.apTVY;if(tvY>-1e-24&&tvY<1e-24)tvY=0;this.apTVX=auxW;this.apTVY=tvY;
 const tvR=Math.sqrt(auxW*auxW+tvY*tvY+1e-10),tvRef=.065+.45*this.cMedR;
 triode=this.gTriode*this.bq(19,(auxW*auxW-tvY*tvY)/(tvR+tvRef));
@@ -3147,7 +3150,7 @@ const predFinCeil=(fCeil/chainG)*.985;
 const dynHiBus=isNextP||this.heritage;
 if(dynHiBus){
 const clTgt=Math.max(this.ss(1.06,1.35,gTd),this.arcCrescendo);
-this.climaxBonusSm+=(clTgt>this.climaxBonusSm?this.aClimaxAtk:this.aClimaxRel)*(clTgt-this.climaxBonusSm);
+this.climaxBonusSm+=(clTgt>this.climaxBonusSm?_f[29]:_f[30])*(clTgt-this.climaxBonusSm);
 }else{this.climaxBonusSm=0;}
 const hiBusHeadroomRatio=this.prof.isCust?(.82-.08*this.ss(4.8,5.75,-this.abGainDb)):.84;
 const hiBusDynCeil=dynHiBus?Math.min(T.limiter.hiBusDynCeilMax,Math.max(T.limiter.hiBusCeil,predFinCeil*hiBusHeadroomRatio*(1+T.limiter.climaxHeadroomBonus*this.climaxBonusSm))):T.limiter.hiBusCeil;
@@ -3229,7 +3232,7 @@ this._hiL=hiL*this.limHi;this._hiR=hiR*this.limHi;
 }
 // === [LOOP 4/6/7] STAGE D : Sommation, EQ Tab S8U / Pièce, Garde Excursion/Fatigue, Limiteur TP 4x & K-weighting (0 allocation) ===
 _processOutputAndLimiter(loL,loR,hiL,hiR,refAlignL,refAlignR,isNextP,spkNextP,sumA,outTrim,fCeil,fKnee,fHead,T,v5Web){
-const aPar=this.aPar,kw1=this.kw1,kw2=this.kw2,kwS=this.kwS;
+const _f=this._f,aPar=this.aPar,kw1=this.kw1,kw2=this.kw2,kwS=this.kwS;
 let preL=(loL+hiL)*outTrim,preR=(loR+hiR)*outTrim;
 const s8uTgt=(!this.heritage&&isNextP&&this.s8uCalEnabled&&this.spkMix>.5)?(this.isLandscape?1:.82)*this.activeDrive:0;
 this.s8uMix+=aPar*(s8uTgt-this.s8uMix);
@@ -3268,7 +3271,7 @@ const coilAssist=.35*this.ss(.06,.18,s8.coilTemp)*this.ss(.16,.32,s8.subEnv);
 const slideAmt=Math.min(1,(this.ss(.28,.56,s8.subEnv)+xDispAssist+coilAssist)*s8uVolDrive);
 const tgtHp=58+34*slideAmt;
 s8.hpHz+=(tgtHp>s8.hpHz?s8.aHpAtk:s8.aHpRel)*(tgtHp-s8.hpHz);
-if(Math.abs(s8.hpHz-s8.hpLast)>.05){const g=Math.tan(Math.PI*Math.min(s8.hpHz,this.fs*.42)/this.fs),a1=1/(1+g*(g+1.4142135623730951));s8.hpA1=a1;s8.hpA2=g*a1;s8.hpA3=g*s8.hpA2;s8.hpLast=s8.hpHz;}
+if(Math.abs(s8.hpHz-s8.hpLast)>.25){const g=Math.tan(Math.PI*Math.min(s8.hpHz,this.fs*.42)/this.fs),a1=1/(1+g*(g+1.4142135623730951));s8.hpA1=a1;s8.hpA2=g*a1;s8.hpA3=g*s8.hpA2;s8.hpLast=s8.hpHz;}
 {const a1=s8.hpA1,a2=s8.hpA2,a3=s8.hpA3,k=1.4142135623730951;
 let v3=yL-s8.hp2L,v1=a1*s8.hp1L+a2*v3,v2=s8.hp2L+a2*s8.hp1L+a3*v3;s8.hp1L=2*v1-s8.hp1L;s8.hp2L=2*v2-s8.hp2L;yL-=k*v1+v2;
 v3=yR-s8.hp2R;v1=a1*s8.hp1R+a2*v3;v2=s8.hp2R+a2*s8.hp1R+a3*v3;s8.hp1R=2*v1-s8.hp1R;s8.hp2R=2*v2-s8.hp2R;yR-=k*v1+v2;}
@@ -3384,7 +3387,7 @@ this.biteCutSm+=(bTgt>this.biteCutSm?this.aBiteAtk:this.aBiteRel)*(bTgt-this.bit
 const dExc=Math.max(this.fatSlowEnv,this.fatHpSlowEnv,this.biteEnv*.90);
 const dRef=spkNextP?T.v5Comfort.doseRefLin*1.45:T.v5Comfort.doseRefLin;
 const dTgt=this.ss(dRef,dRef*2.4,dExc);
-this.fatDose+=(dTgt>this.fatDose?this.aDoseUp:this.aDoseDn)*(dTgt-this.fatDose);
+this.fatDose+=(dTgt>this.fatDose?_f[37]:_f[38])*(dTgt-this.fatDose);
 const fusedDose=Math.min(1,this.fatDose+.35*this.sfHarshAssist);
 const doseThrScale=1-.16*fusedDose;
 const harshAssistScale=1-.20*this.sfHarshAssist;
@@ -3628,7 +3631,7 @@ const pImm=Math.max(0,Math.min(1.5,this._gp(P,"immersion",.75))),pVoice=Math.max
 const pSpk=this._gp(P,"speakerMode",1)>=.5?1:0,pD20=this._gp(P,"dolby20",0)>=.5?1:0,pVol=Math.max(0,Math.min(1,this._gp(P,"volNorm",.6)));
 const prevHer=this.heritage;
 this.heritage=this.useHeritage&&this.calMode===3&&pSpk===1;
-if(this.heritage!==prevHer){if(this.inited)this.abSettleBlk=Math.max(4,Math.round(.14*this.fs/128));if(this.heritage&&this.abModeInit[3]===0)this.abModeDelta[3]=0.0;this._resetStreamProfiler(!this.heritage);const Q2=.7071067811865476,Th=TraverseeImmersionWorklet.TUNING,mkPkS=(idx,fc,q,db)=>{const w=2*Math.PI*Math.min(fc,this.fs*.44)/this.fs,cs=Math.cos(w),A=Math.pow(10,db/40),al=Math.sin(w)/(2*q),a0=1+al/A,o=idx*5;this.s8uC[o]=(1+al*A)/a0;this.s8uC[o+1]=-2*cs/a0;this.s8uC[o+2]=(1-al*A)/a0;this.s8uC[o+3]=-2*cs/a0;this.s8uC[o+4]=(1-al/A)/a0;};if(this.heritage){this.setF(54,2,Th.cinemaPunch.bpHz,Th.cinemaPunch.bpQ,this.fs);this.setF(55,2,Th.cinemaPunch.h2BpHz,Th.cinemaPunch.h2BpQ,this.fs);this.setF(60,0,Th.neural4Stem.cleanBassHpfHz,Q2,this.fs);this.setF(61,1,Th.neural4Stem.cleanBassLpfHz,Q2,this.fs);this.setF(62,2,165,1.15,this.fs);this.cpDec=Math.exp(-1/(Th.cinemaPunch.decSec*this.fs));mkPkS(8,4400,1.05,0.15);mkPkS(9,7500,.85,0.00);}else{this.setF(54,2,112,1.35,this.fs);this.setF(55,2,215,1.15,this.fs);this.setF(60,0,62,Q2,this.fs);this.setF(61,1,128,Q2,this.fs);this.setF(62,2,155,1.05,this.fs);this.cpDec=Math.exp(-1/(.044*this.fs));mkPkS(8,4400,1.05,0.45);mkPkS(9,7500,.85,1.05);}}
+if(this.heritage!==prevHer){if(this.inited)this.abSettleBlk=Math.max(4,Math.round(.14*this.fs/128));if(this.heritage&&this.abModeInit[3]===0)this.abModeDelta[3]=0.0;this._resetStreamProfiler(!this.heritage);const Q2=.7071067811865476,Th=TraverseeImmersionWorklet.TUNING,mkPkS=(idx,fc,q,db)=>{const w=2*Math.PI*Math.min(fc,this.fs*.44)/this.fs,cs=Math.cos(w),A=Math.pow(10,db/40),al=Math.sin(w)/(2*q),a0=1+al/A,o=idx*5;this.s8uC[o]=(1+al*A)/a0;this.s8uC[o+1]=-2*cs/a0;this.s8uC[o+2]=(1-al*A)/a0;this.s8uC[o+3]=-2*cs/a0;this.s8uC[o+4]=(1-al/A)/a0;};if(this.heritage){this.setF(54,2,Th.cinemaPunch.bpHz,Th.cinemaPunch.bpQ,this.fs);this.setF(55,2,Th.cinemaPunch.h2BpHz,Th.cinemaPunch.h2BpQ,this.fs);this.setF(60,0,Th.neural4Stem.cleanBassHpfHz,Q2,this.fs);this.setF(61,1,Th.neural4Stem.cleanBassLpfHz,Q2,this.fs);this.setF(62,2,165,1.15,this.fs);this.cpDec=Math.exp(-1/(Th.cinemaPunch.decSec*this.fs));mkPkS(8,4400,1.05,0.15);mkPkS(9,7500,.85,0.00);}else{this.setF(54,2,112,1.35,this.fs);this.setF(55,2,215,1.15,this.fs);this.setF(60,0,62,Q2,this.fs);this.setF(61,1,128,Q2,this.fs);this.setF(62,2,155,1.05,this.fs);this.cpDec=Math.exp(-1/(.044*this.fs));mkPkS(8,4400,1.05,0.45);mkPkS(9,7500,.85,0.55);}}
 const lookId=Math.max(0,Math.min(5,Math.round(this._gp(P,"lookMode",0))));
 const tFan=lookId===1?1:0,tAct=lookId===2?1:0,tEmo=lookId===3?1:0,tVoi=lookId===4?1:0,tCon=lookId===5?1:0;
 if(!this.inited){this.inited=true;this.immS=pImm;this.voiceS=pVoice;this.bloomS=pBloom;this.reflS=pRefl;this.subS=pSub;this.spkMix=pSpk;this.d20Mix=pD20;this.volS=pVol;this.wFan=tFan;this.wAct=tAct;this.wEmo=tEmo;this.wVoi=tVoi;this.wCon=tCon;this.activeDrive=(pImm+pVoice+pBloom+pRefl+pSub)>0?1:0;}
@@ -3639,7 +3642,7 @@ return true;
 }
 this.byp=false;
 let blkPk=0;for(let k=0;k<n;k++){const a=inL[k],b=inR[k],aa=a<0?-a:a,bb=b<0?-b:b;if(aa>blkPk)blkPk=aa;if(bb>blkPk)blkPk=bb;}
-if(this.heritage||(this.useStreamAdapt&&this.calMode===2)){this.sfPeakSlow+=(blkPk>this.sfPeakSlow?this.aSfPkAtk:this.aSfPkRel)*(blkPk-this.sfPeakSlow);}
+if(this.heritage||(this.useStreamAdapt&&this.calMode===2)){this.sfPeakSlow+=(blkPk>this.sfPeakSlow?this._f[18]:this._f[19])*(blkPk-this.sfPeakSlow);}
 if(blkPk<1e-6){this.idleSamples+=n;this.wasDeepSilence=true;if(this.idleSamples>this.idleLimit&&Math.abs(this.vnAirL)+Math.abs(this.vnAirR)+Math.abs(this.rearLp)+Math.abs(this.rearLpR)+Math.abs(this.domeLpL)+Math.abs(this.domeLpR)+Math.abs(this.dcOutL)+Math.abs(this.dcOutR)<1e-7){if(!this.idleCleared){this.idleCleared=true;this.inL.fill(0);this.inR.fill(0);this.accL.fill(0);this.accR.fill(0);this.accS.fill(0);this.accW.fill(0);this.accAmb.fill(0);this.accBass.fill(0);this.vnBuf.fill(0);this.vocHaloBuf.fill(0);this.vocHaloW=0;this.vocHaloHp=this.vocHaloLpL=this.vocHaloLpR=0;this.deboxEnv=this.deboxBodyEnv=this.deboxCutSm=0;this.xtcBuf.fill(0);this.xtcLoBuf.fill(0);if(this._xtcSd){this._xtcSd.buf.fill(0);this._xtcSd.hfHp1=this._xtcSd.hfHp2=this._xtcSd.hfAir=0;this._xtcSd.dirty=false;}this.xfBufL.fill(0);this.xfBufR.fill(0);this.fdnBuf0.fill(0);this.fdnBuf1.fill(0);this.fdnBuf2.fill(0);this.fdnBuf3.fill(0);this.bqS.fill(0);this.hX0.fill(0);this.hY0.fill(0);this.hX1.fill(0);this.hY1.fill(0);this.h3X0.fill(0);this.h3Y0.fill(0);this.h3X1.fill(0);this.h3Y1.fill(0);this.laBufL.fill(0);this.laBufR.fill(0);this.laRefL.fill(0);this.laRefR.fill(0);this.laTgt.fill(1);this.laHistL.fill(0);this.laHistR.fill(0);this.tpHistL.fill(0);this.tpHistR.fill(0);this.laHistW=this.tpHistW=0;this.dqHead=this.dqTail=0;this.laW=0;this.laCnt=0;this.laHold=1;this.s8uSL.fill(0);this.s8uSR.fill(0);this.roomEqSL.fill(0);this.roomEqSR.fill(0);{const s8=this._s8u;s8.subLpL=s8.subLpR=s8.subEnv=s8.xDispEnv=s8.loSideLp=s8.breathSm=s8.actElevSm=s8.resPan=s8.erPanSm=s8.panB0=s8.panB1=s8.panB2=s8.erPan0Sm=s8.erPan1Sm=s8.erPan2Sm=s8.cohObj=s8.cohObjSm=s8.lastFdnIn=s8.lastDomeL=s8.lastDomeR=s8.erCLpL=s8.erCLpR=s8.vhApX=s8.vhApY=s8.dmApXL=s8.dmApYL=s8.dmApXR=s8.dmApYR=s8.lrThXL=s8.lrThYL=s8.lrThXR=s8.lrThYR=0;s8.exc2S.fill(0);s8.vbBpS.fill(0);if(s8.psi)s8.psi.fill(0);s8.shareAmb=s8.shareGeo=s8.shareMinAmb=s8.shareMinGeo=1;s8.erBufL.fill(0);s8.erBufR.fill(0);s8.erLp1S.fill(0);s8.erHp1S.fill(0);s8.erLp2S.fill(0);s8.erHp2S.fill(0);s8.erW=0;s8.erDirty=false;s8.lrDelBufL.fill(0);s8.lrDelBufR.fill(0);s8.lrDelW=0;s8.surfSL.fill(0);s8.surfSR.fill(0);s8.surfFlushed=true;s8.s8uFlushed=true;s8.roomEqFlushed=true;s8.pPkF=0;s8.pPwrS=1e-9;s8.pCrDb=4.1;s8.zwExc=0;s8.dKR=1e-6;s8.dKP=1e-6;s8.dCnt=0;s8.hpHz=58;s8.hp1L=s8.hp2L=s8.hp1R=s8.hp2R=0;s8.hpOn=false;s8.h4LpS.fill(0);s8.h4BpS.fill(0);s8.h4X0.fill(0);s8.h4Y0.fill(0);s8.h4X1.fill(0);s8.h4Y1.fill(0);if(s8.hrir){s8.hrir.ringL.fill(0);s8.hrir.ringR.fill(0);s8.hrir.w=0;s8.hrir.dirty=false;}}this.tdBuf.fill(1);this.tdBufP.fill(1);this.tdBufPL.fill(1);this.tdBufPR.fill(1);this.dcOutL=this.dcOutR=0;this.vnAirL=this.vnAirR=this.rearLp=this.rearLpR=this.domeLpL=this.domeLpR=this.domeElevLoL=this.domeElevLoR=this.domeElevTopL=this.domeElevTopR=this.xtcLp=this.xtcLpR=this.xtcLoLp=this.xtcLoLpR=this.xtcSplitLp=this.xtcPresHp1=this.xtcPresHp2=this.xtcPresAir1=this.xtcPresAir2=this.xfLpL=this.xfLpR=this.xfMidLpL=this.xfMidLpR=this.erAirLpL=this.erAirLpR=0;this.grainEnv=this.grainMidEnv=this.orchGrainEnv=this.orchSideEnv=this.orchComplex=this.sbMusicScore=this.stageBloom=this.cinemaPunchEnv=this.cpSigEnv=this.sfxLoFast=this.sfxLoSlow=this.mAttFL=this.mAttSL=this.mAttEnvL=this.mAttFR=this.mAttSR=this.mAttEnvR=this.subFundEnv=this.midBassEnv=this.excEnv=this.cbExcEnv=this.cbFundEnv=this.excOutEnv=this.excLpL=this.excLpR=this.fatFastEnv=this.fatSlowEnv=this.fatShieldSm=this.fatHpFastEnv=this.fatHpSlowEnv=this.fatHpShieldSm=this.deessEnvL=this.deessEnvR=this.deessDuckL=this.deessDuckR=this.biteEnv=this.biteMidEnv=this.biteMidEnvL=this.biteMidEnvR=this.biteCutSm=this.fatDose=this.midEarlyLpL=this.midEarlyLpR=this.fdnAirLp=0;{const pc=this._perc;pc.pOnF=pc.pOnM=pc.pOnS=pc.pBodyEnv=pc.pBodySigEnv=pc.pSnapEnvL=pc.pSnapEnvR=pc.hSlowEnv=pc.sSlowEnv=pc.fmVolBright=pc.pVocHold=0;}this.pureRiserVeto=1;this.lastRiserVeto=1;this.fdnPreBuf.fill(0);this.fdnPreW=0;this.fdnBuf4.fill(0);this.fdnBuf5.fill(0);this.fdnBuf6.fill(0);this.fdnBuf7.fill(0);this.subPreP=this.subLowP=this.subPeakHist=this.subLowPeakHist=this.subLullRed=0;this.vocRichSm=0;this.softVocLiftDb=0;this.abQuietRelief=0;this.abLufsMacro=-48;this.abLufsPhrase=-48;this.bgMaskNeed=0;this.hMotion=this.hDepth=this.hImpact=0;this.hRelSm=1;this.harmBackoff=1;this.barGuardSm=0;this.sidePresEnv=0;this._resetStreamProfiler(true);this._resetNeuralStem4();this.fdnLp0=this.fdnLp1=this.fdnLp2=this.fdnLp3=this.fdnLp4=this.fdnLp5=this.fdnLp6=this.fdnLp7=0;this.fdnDiffX1=this.fdnDiffY1=0;this.thiranS.fill(0);this.pLpL=this.pEnvFL=this.pEnvSL=this.pAttL=this.pLpR=this.pEnvFR=this.pEnvSR=this.pAttR=0;this.apB1X=this.apB1Y=this.apB2X=this.apB2Y=this.apTVX=this.apTVY=0;this.limLo=this.limHi=this.limFin=1;this.shareLo=this.shareHi=1;}outL.fill(0);outR.fill(0);return true;}}else{this.idleSamples=0;if(this.idleCleared){this.idleCleared=false;this.wakeFadeArm=true;this.wakeFadeRem=this.wakeFadeLen;this.wakeTrSamples=this.wakeTrLen;this.tdS=Math.max(this.tdS,.018);this.tdB=Math.max(this.tdB,.025);this.tdM=Math.max(this.tdM,.018);this.tdF=Math.max(this.tdF,.018);this.pS=Math.max(this.pS,.018);this.pEnvSL=Math.max(this.pEnvSL,.014);this.pEnvSR=Math.max(this.pEnvSR,.014);this.bS=Math.max(this.bS,.018);this.bM=Math.max(this.bM,.018);this.hfEnvS=Math.max(this.hfEnvS,.018);this.tdA=0;this.pAtt=0;this.pAttL=0;this.pAttR=0;this.bAtt=0;{const pc=this._perc;pc.pOnS=Math.max(pc.pOnS,.012);pc.pOnM=Math.max(pc.pOnM,.012);pc.pOnF=Math.max(pc.pOnF,.012);pc.pBodyEnv=0;pc.pSnapEnvL=0;pc.pSnapEnvR=0;}this.subPreP=this.subLowP=this.subPeakHist=this.subLowPeakHist=this.subLullRed=0;this.hMotion=this.hDepth=this.hImpact=0;this.hRelSm=1;this._resetStreamProfiler(true);this.inPwrSlow=Math.max(this.inPwrSlow,1e-4);}}
 const ctrl=inputs[1],hasCtrl=!!(ctrl&&ctrl.length>=5&&ctrl[0]&&ctrl[1]&&ctrl[2]&&ctrl[3]&&ctrl[4]&&ctrl[0].length>=n);
 const cDepth=hasCtrl?ctrl[0]:null,cMusic=hasCtrl?ctrl[1]:null,cVoiceG=hasCtrl?ctrl[2]:null,cLat=hasCtrl?ctrl[3]:null,cShot=hasCtrl?ctrl[4]:null;
@@ -3650,7 +3653,7 @@ const tdBuf=this.tdBuf,tdBufP=this.tdBufP,tdBufPL=this.tdBufPL,tdBufPR=this.tdBu
 const isNextP=prof.isNext,isV66P=prof.isV66;
 const bassProfile=this.heritage?TraverseeImmersionWorklet.PROFILES[0]:prof;
 const kw1=this.kw1,kw2=this.kw2,kwS=this.kwS;
-const aPkAtk=this.aPkAtk,aPkRel=this.aPkRel,aPwrSlow=this.aPwrSlow;
+const aPkAtk=this._f[63],aPkRel=this.aPkRel,aPwrSlow=this.aPwrSlow;
 const vnTapCount=(isV66P||this.heritage)?16:(this.cpuQualityTier===0?8:(this.cpuQualityTier===1?12:16));
 const vnTierScale=vnTapCount===8?1.212678:vnTapCount===12?1.069045:1;
 // Renormalize 2D rotation oscillators once per block & hoist block/hop-rate spatial/baritone gates

@@ -818,7 +818,8 @@ class VocalPlane : DspStage {
             0.0
         }
         val zwickerBoostDb = if (frame.isNextOrCustom) {
-            (2.20 * frame.vocGateSmooth * (0.65 + 0.35 * frame.zwickerExcessMask) *
+            val vocPlateau = smoothStep(0.24, 0.56, frame.vocGateSmooth)
+            (2.20 * vocPlateau * (0.68 + 0.32 * frame.zwickerExcessMask) *
                 (1.0 - 0.85 * frame.musicPureScore) * frame.quietFloorGate)
         } else {
             0.0

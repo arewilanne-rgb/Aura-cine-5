@@ -1177,11 +1177,29 @@ function indexRealWav(filePath, stemName, seqLenSamples) {
   };
 }
 
+const REAL_FORBIDDEN_RE = /(personnalis|holdout)/i;
+
 function loadRealSplit(realRoot, split, seqLenSamples) {
+  const manifestPath = path.join(realRoot, "manifest.json");
+  if (fs.existsSync(manifestPath)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    const audit = manifest && manifest.disjointAudit;
+    if (!audit || audit.status !== "PASS_ZERO_LEAKAGE") {
+      throw new Error(`Refusing real corpus ${realRoot}: manifest disjointAudit.status !== "PASS_ZERO_LEAKAGE" (got ${audit ? audit.status : "missing"})`);
+    }
+    const ov = audit.trainValOverlapCounts || {};
+    for (const [k, v] of Object.entries(ov)) {
+      if (Number(v) > 0) {
+        throw new Error(`Refusing real corpus ${realRoot}: non-zero train/val overlap on ${k}=${v}`);
+      }
+    }
+  }
   const result = {};
   for (const stem of ["voice", "sfx", "music", "ambience"]) {
     const dir = path.join(realRoot, split, stem);
-    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".wav")).sort() : [];
+    const files = fs.existsSync(dir)
+      ? fs.readdirSync(dir).filter((f) => f.endsWith(".wav") && !REAL_FORBIDDEN_RE.test(f)).sort()
+      : [];
     const items = [];
     for (const f of files) {
       const idx = indexRealWav(path.join(dir, f), stem, seqLenSamples);
